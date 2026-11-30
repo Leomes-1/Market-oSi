@@ -17,7 +17,7 @@ import {
   RiAddLine,
   RiDeleteBin6Line,
   RiArrowDownLine,
-  RiPencilLine,
+  RiEditLine,
 } from 'react-icons/ri'
 
 interface SupplyItemData {
@@ -250,7 +250,7 @@ export default function FurnizimePage() {
       {/* Supply History Table */}
       <div className="card overflow-hidden">
         {loading ? (
-          <TableSkeleton rows={5} cols={7} />
+          <TableSkeleton rows={5} cols={role === 'admin' ? 9 : 8} />
         ) : error ? (
           <ErrorState message="Gabim gjatë ngarkimit të furnizimeve" onRetry={fetchSupplies} />
         ) : filteredSupplies.length === 0 ? (
@@ -273,6 +273,7 @@ export default function FurnizimePage() {
                   <th className="table-th text-center">Artikuj</th>
                   <th className="table-th text-right">Totali</th>
                   <th className="table-th text-center">Detaje</th>
+                  {role === 'admin' && <th className="table-th text-center">Edito</th>}
                   <th className="table-th text-center">Fshi</th>
                 </tr>
               </thead>
@@ -321,7 +322,7 @@ export default function FurnizimePage() {
                     <td className="table-td text-right font-semibold text-slate-900">
                       {formatCurrency(supply.totali)}
                     </td>
-                    <td className="table-td text-center whitespace-nowrap">
+                    <td className="table-td text-center">
                       <button
                         onClick={() => openDetails(supply)}
                         className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
@@ -329,17 +330,19 @@ export default function FurnizimePage() {
                       >
                         <RiArrowDownLine className="text-lg" />
                       </button>
-                      {role === 'admin' && (
+                    </td>
+                    {role === 'admin' && (
+                      <td className="table-td text-center">
                         <Link
                           href={`/furnizime/${supply.id}/ndrysho`}
-                          className="inline-block p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors align-middle"
-                          title="Ndrysho furnizimin"
-                          aria-label={`Ndrysho furnizimin #${supply.id}`}
+                          className="inline-block p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
+                          title="Edito furnizimin"
+                          aria-label={`Edito furnizimin #${supply.id}`}
                         >
-                          <RiPencilLine className="text-lg" />
+                          <RiEditLine className="text-lg" />
                         </Link>
-                      )}
-                    </td>
+                      </td>
+                    )}
                     <td className="table-td text-center">
                       <button
                         onClick={() => setSupplyToDelete(supply)}
