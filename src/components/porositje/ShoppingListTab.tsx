@@ -6,12 +6,14 @@ import toast from 'react-hot-toast'
 import BarcodeField, { type BarcodeFieldHandle } from '@/components/pos/BarcodeField'
 import Modal from '@/components/ui/Modal'
 import ErrorState from '@/components/ui/ErrorState'
+import { useRole } from '@/contexts/RoleContext'
 import { lookupBarcode, refreshCatalog, useCatalog, type CatalogProduct } from '@/lib/catalog'
 import { findProducts, searchIndex } from '@/lib/product-search'
 import {
   groupBySupplier,
   listTotals,
   planSupplies,
+  priceChanged,
   type ListGroup,
   type PlannedSupply,
   type ShoppingListLine,
@@ -85,6 +87,21 @@ interface Batch {
   phase: 'confirm' | 'running' | 'done'
   /** Opened from one supplier's card rather than "Krijo të gjitha". */
   single: boolean
+  /** Per supply (key): "Me TVSH" and the invoice number — admin only, like Shto Furnizim. */
+  invoice: Record<string, { meTvsh: boolean; nrFatures: string }>
+  /**
+   * Per list line (id) whose list price differs from the product's purchase
+   * price: "Përditëso çmimin" (on by default) and an optional new sale price.
+   */
+  prices: Record<number, { update: boolean; shitje: string }>
+}
+
+/** A typed sale price, or null when left empty or not a valid price. */
+function parseSalePrice(raw: string): number | null {
+  const t = raw.trim().replace(',', '.')
+  if (!t) return null
+  const n = Number(t)
+  return Number.isFinite(n) && n >= 0 ? n : null
 }
 
 /**
@@ -99,6 +116,8 @@ interface Batch {
  */
 export default function ShoppingListTab() {
   const router = useRouter()
+  const { role } = useRole()
+  const isAdmin = role === 'admin'
   const { products, findByBarcode } = useCatalog()
   const [lines, setLines] = useState<ShoppingListLine[]>([])
   const [loading, setLoading] = useState(true)
@@ -483,19 +502,31 @@ export default function ShoppingListTab() {
       errors: {},
       phase: 'confirm',
       single,
+      invoice: Object.fromEntries(plan.supplies.map((s) => [s.key, { meTvsh: false, nrFatures: '' }])),
+      prices: Object.fromEntries(
+        plan.supplies
+          .flatMap((s) => s.lines)
+          .filter(priceChanged)
+          .map((l) => [l.id, { update: true, shitje: '' }])
+      ),
     })
   }
 
   /**
-   * One POST /api/supplies per supplier — the same route as Shto Furnizim, so
-   * stock, pending prices and the backup snapshot all happen as usual. They
-   * run one after another and each stands alone: a failure is recorded and
-   * the next one still goes. Not "Me TVSH"; that can be set later on the
-   * supply's details. The product's own cost isn't changed (updatePrice off).
+   * One POST /api/supplies per supplier — the same route and the same body as
+   * Shto Furnizim, so stock, "Me TVSH", the pending-price rule and the backup
+   * snapshot all happen exactly as they do there. They run one after another
+   * and each stands alone: a failure is recorded and the next one still goes.
+   *
+   * A line goes with `updatePrice` only when its list price differs from the
+   * product's and "Përditëso çmimin" is ticked — then the server treats it
+   * like "Përditëso" on Shto Furnizim (old stock keeps the old prices until it
+   * is sold). The new sale price is sent only when one was typed.
    */
   async function runBatch() {
     if (!batch || batch.phase !== 'confirm') return
     const plan = batch.supplies
+    const { invoice, prices } = batch
     setBatch((b) => b && { ...b, phase: 'running' })
     // Edits still waiting are saved first, so the list matches what is sent.
     await flushAll()
@@ -513,13 +544,20 @@ export default function ShoppingListTab() {
             furnitorId: s.furnitorId,
             data,
             shenime: `Nga lista e blerjeve — ${s.title}`,
-            items: s.lines.map((l) => ({
-              productId: l.productId,
-              sasia: l.sasia,
-              cmimiBlerjes: l.cmimiBlerjes,
-              cmimiShitjes: null,
-              updatePrice: false,
-            })),
+            items: s.lines.map((l) => {
+              const opt = prices[l.id]
+              const update = priceChanged(l) && opt?.update === true
+              return {
+                productId: l.productId,
+                sasia: l.sasia,
+                cmimiBlerjes: l.cmimiBlerjes,
+                cmimiShitjes: update ? parseSalePrice(opt.shitje) : null,
+                updatePrice: update,
+              }
+            }),
+            ...(isAdmin
+              ? { meTvsh: invoice[s.key]?.meTvsh ?? false, nrFatures: invoice[s.key]?.nrFatures.trim() || null }
+              : {}),
           }),
         })
         if (!res.ok) {
@@ -754,6 +792,96 @@ export default function ShoppingListTab() {
   }
 
   const batchDone = batch?.phase === 'done'
+  // A sale price typed but not a number blocks "Krijo" until it is fixed or emptied.
+  const badSalePrice = batch
+    ? Object.values(batch.prices).some((o) => o.update && o.shitje.trim() !== '' && parseSalePrice(o.shitje) === null)
+    : false
+
+  function setInvoice(key: string, patch: Partial<{ meTvsh: boolean; nrFatures: string }>) {
+    setBatch((b) => b && { ...b, invoice: { ...b.invoice, [key]: { ...b.invoice[key], ...patch } } })
+  }
+
+  function setPriceOpt(lineId: number, patch: Partial<{ update: boolean; shitje: string }>) {
+    setBatch((b) => b && { ...b, prices: { ...b.prices, [lineId]: { ...b.prices[lineId], ...patch } } })
+  }
+
+  /** Under each supply in the confirm step: "Me TVSH" (admin) and the price changes. */
+  function renderSupplyOptions(s: PlannedSupply) {
+    if (!batch) return null
+    const inv = batch.invoice[s.key]
+    const changed = s.lines.filter(priceChanged)
+    if (!isAdmin && changed.length === 0) return null
+    return (
+      <div className="mt-2 space-y-2">
+        {isAdmin && inv && (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-sm font-medium text-slate-700 whitespace-nowrap cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={inv.meTvsh}
+                onChange={(e) => setInvoice(s.key, { meTvsh: e.target.checked })}
+                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              Me TVSH
+            </label>
+            <input
+              type="text"
+              value={inv.nrFatures}
+              onChange={(e) => setInvoice(s.key, { nrFatures: e.target.value })}
+              placeholder="Nr. i faturës (opsional)"
+              maxLength={60}
+              className="input py-1.5 text-sm flex-1 min-w-[10rem]"
+              aria-label={`Numri i faturës — ${s.title}`}
+            />
+          </div>
+        )}
+        {changed.length > 0 && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50/60 divide-y divide-amber-100">
+            <p className="px-2.5 py-1.5 text-xs font-medium text-amber-800">Çmimi i blerjes ndryshon</p>
+            {changed.map((l) => {
+              const opt = batch.prices[l.id] ?? { update: false, shitje: '' }
+              const bad = opt.update && opt.shitje.trim() !== '' && parseSalePrice(opt.shitje) === null
+              return (
+                <div key={l.id} className="px-2.5 py-2 text-sm">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="flex-1 min-w-0 truncate font-medium text-slate-800">{l.emri}</span>
+                    <span className="tabular-nums whitespace-nowrap text-slate-600">
+                      {formatCurrency(l.produkti!.cmimiBlerjes)} → <b className="text-slate-900">{formatCurrency(l.cmimiBlerjes)}</b>
+                    </span>
+                  </div>
+                  {l.produkti?.pritje && (
+                    <p className="text-xs text-amber-600 mt-0.5">⏳ Në pritje: {l.produkti.pritje}</p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-1.5">
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={opt.update}
+                        onChange={(e) => setPriceOpt(l.id, { update: e.target.checked })}
+                        className="w-4 h-4 accent-blue-600"
+                      />
+                      Përditëso çmimin
+                    </label>
+                    {opt.update && (
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={opt.shitje}
+                        onChange={(e) => setPriceOpt(l.id, { shitje: e.target.value })}
+                        placeholder={`Çm. shitjes i ri (tani ${Math.round(l.produkti!.cmimiShitjes)})`}
+                        className={`input py-1 text-xs w-48 tabular-nums ${bad ? 'border-red-400' : ''}`}
+                        aria-label={`Çmimi i ri i shitjes — ${l.emri}`}
+                      />
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    )
+  }
   const batchFailed = batch ? batch.supplies.filter((s) => batch.status[s.key] === 'error') : []
 
   return (
@@ -1015,7 +1143,7 @@ export default function ShoppingListTab() {
             ? `Krijo furnizimin — ${batch.supplies[0]?.title ?? ''}`
             : 'Krijo të gjitha furnizimet'
         }
-        size="md"
+        size="lg"
       >
         {batch && (
           <div>
@@ -1045,7 +1173,7 @@ export default function ShoppingListTab() {
                         <RiTimeLine className="text-slate-300" />
                       )}
                     </span>
-                    <span className="flex-1 min-w-0">
+                    <div className="flex-1 min-w-0">
                       <span className="block text-sm font-medium text-slate-800 truncate">{s.title}</span>
                       <span className="block text-xs text-slate-500">
                         {s.lines.length} {s.lines.length === 1 ? 'rresht' : 'rreshta'}
@@ -1057,7 +1185,8 @@ export default function ShoppingListTab() {
                           Nuk u ruajt: {batch.errors[s.key]}
                         </span>
                       )}
-                    </span>
+                      {batch.phase === 'confirm' && renderSupplyOptions(s)}
+                    </div>
                     <span className="text-sm font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                       {formatCurrency(s.total)}
                     </span>
@@ -1068,8 +1197,9 @@ export default function ShoppingListTab() {
 
             {batch.phase === 'confirm' && (
               <p className="text-xs text-slate-500 mb-1">
-                Gjithsej {formatCurrency(batch.supplies.reduce((sum, s) => sum + s.total, 0))} · data e sotme · pa
-                TVSH (mund ta shënosh më vonë te detajet e furnizimit) · çmimi i produktit nuk ndryshon.
+                Gjithsej {formatCurrency(batch.supplies.reduce((sum, s) => sum + s.total, 0))} · data e sotme.
+                {Object.keys(batch.prices).length > 0 &&
+                  ' Me “Përditëso çmimin”, stoku që ke tani shitet me çmimet e vjetra dhe çmimi i ri hyn pasi të mbarojë — si te Shto Furnizim.'}
               </p>
             )}
             {batch.skippedFree.length > 0 && (
@@ -1118,6 +1248,8 @@ export default function ShoppingListTab() {
                   <button
                     type="button"
                     onClick={() => void runBatch()}
+                    disabled={badSalePrice}
+                    title={badSalePrice ? 'Një çmim shitjes nuk është numër' : undefined}
                     className="btn-primary flex items-center gap-2"
                   >
                     <RiCheckLine />

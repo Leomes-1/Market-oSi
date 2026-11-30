@@ -21,6 +21,12 @@ export interface ShoppingListLine {
   /** The product's supplier now (null: none, or a free-text line). */
   furnitorId: number | null
   furnitorEmri: string | null
+  /**
+   * The product's own prices now (catalogue lines only), so "Ndaj sipas
+   * furnitorit" can offer to update them when the list price differs.
+   * `pritje` describes a price change still waiting on old stock, if any.
+   */
+  produkti: { cmimiBlerjes: number; cmimiShitjes: number; pritje: string | null } | null
 }
 
 /** Upper bound for a quantity or price, to catch a scanner typing into the wrong field. */
@@ -153,6 +159,14 @@ export function planSupplies(groups: ListGroup[]) {
     })
   }
   return { supplies, skippedFree, skippedZero }
+}
+
+/** Purchase prices closer than this count as the same (they are stored to 2 decimals). */
+const PRICE_EPS = 0.005
+
+/** A ✓ catalogue line whose list price differs from the product's purchase price now. */
+export function priceChanged(line: ShoppingListLine): boolean {
+  return line.produkti !== null && Math.abs(line.cmimiBlerjes - line.produkti.cmimiBlerjes) > PRICE_EPS
 }
 
 /** Line totals for the header: everything, ticked, and what is left. */

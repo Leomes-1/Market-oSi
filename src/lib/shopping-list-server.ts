@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { tracksStock } from './validation'
+import { pendingLabel } from './pricing'
 import type { ShoppingListLine } from './shopping-list'
 
 /** What every shopping-list query selects, so all routes answer alike. */
@@ -12,7 +13,19 @@ export const LIST_SELECT = {
   cmimiBlerjes: true,
   blere: true,
   product: {
-    select: { emri: true, njesia: true, sasia: true, furnitorId: true, furnitor: { select: { emri: true } } },
+    select: {
+      id: true,
+      emri: true,
+      njesia: true,
+      sasia: true,
+      furnitorId: true,
+      furnitor: { select: { emri: true } },
+      cmimiBlerjes: true,
+      cmimiShitjes: true,
+      cmimiBlerjesRi: true,
+      cmimiShitjesRi: true,
+      sasiaVjeter: true,
+    },
   },
 } satisfies Prisma.ShoppingListItemSelect
 
@@ -35,5 +48,12 @@ export function toListLine(row: ListRow): ShoppingListLine {
     stoku: row.product && tracksStock(njesia) ? row.product.sasia : null,
     furnitorId: row.product?.furnitorId ?? null,
     furnitorEmri: row.product?.furnitor?.emri ?? null,
+    produkti: row.product
+      ? {
+          cmimiBlerjes: row.product.cmimiBlerjes,
+          cmimiShitjes: row.product.cmimiShitjes,
+          pritje: pendingLabel(row.product, njesia),
+        }
+      : null,
   }
 }
