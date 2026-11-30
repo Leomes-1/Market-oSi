@@ -8,6 +8,7 @@ import PageHeader from '@/components/ui/PageHeader'
 import SearchInput from '@/components/ui/SearchInput'
 import TableSkeleton from '@/components/ui/TableSkeleton'
 import ErrorState from '@/components/ui/ErrorState'
+import NumerimiTab from '@/components/inventari/NumerimiTab'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { RiDownloadLine, RiArchiveLine } from 'react-icons/ri'
 
@@ -16,6 +17,7 @@ import { RiDownloadLine, RiArchiveLine } from 'react-icons/ri'
  *
  *   Inventari i plotë  every product: stock, purchase value, sale value
  *   Me faturë          invoiced ("Me TVSH") stock, plus a month/year summary
+ *   Fillo numërimin    inventory count against the app's stock (?tab=numerimi)
  *
  * No VAT rates or VAT amounts: prices are as entered from the invoices.
  */
@@ -74,7 +76,17 @@ interface Summary {
   produktet: SummaryRow[]
 }
 
-type Tab = 'plote' | 'fature'
+type Tab = 'plote' | 'fature' | 'numerimi'
+
+/** `?tab=numerimi` opens the count directly, e.g. on the phone. */
+function initialTab(): Tab {
+  try {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    return t === 'numerimi' || t === 'fature' ? t : 'plote'
+  } catch {
+    return 'plote'
+  }
+}
 
 const ALL = '__te_gjitha__'
 
@@ -124,6 +136,7 @@ const money = (n: number) => Math.round(n * 100) / 100
 export default function InventariPage() {
   const { role } = useRole()
   const [tab, setTab] = useState<Tab>('plote')
+  useEffect(() => setTab(initialTab()), [])
   const [rows, setRows] = useState<InventoryRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
@@ -344,23 +357,26 @@ export default function InventariPage() {
         title="Inventari"
         subtitle="Stoku dhe vlera e tij · pa llogaritje TVSH-je"
         action={
-          <button
-            onClick={tab === 'plote' ? exportPlote : exportFature}
-            disabled={loading || error}
-            className="btn-secondary flex items-center gap-2"
-          >
-            <RiDownloadLine className="text-base" />
-            Eksporto CSV
-          </button>
+          tab !== 'numerimi' && (
+            <button
+              onClick={tab === 'plote' ? exportPlote : exportFature}
+              disabled={loading || error}
+              className="btn-secondary flex items-center gap-2"
+            >
+              <RiDownloadLine className="text-base" />
+              Eksporto CSV
+            </button>
+          )
         }
       />
 
       {/* Tabs */}
-      <div className="flex gap-2 mb-4">
+      <div className="flex flex-wrap gap-2 mb-4">
         {(
           [
             { key: 'plote', label: 'Inventari i plotë' },
             { key: 'fature', label: 'Me faturë' },
+            { key: 'numerimi', label: 'Fillo numërimin' },
           ] as const
         ).map((t) => (
           <button
@@ -378,6 +394,10 @@ export default function InventariPage() {
         ))}
       </div>
 
+      {tab === 'numerimi' ? (
+        <NumerimiTab />
+      ) : (
+      <>
       {/* Filters (shared by both tabs) */}
       <div className="flex flex-col sm:flex-row gap-3 mb-6">
         <SearchInput
@@ -714,6 +734,8 @@ export default function InventariPage() {
             </div>
           ) : null}
         </>
+      )}
+      </>
       )}
     </div>
   )
