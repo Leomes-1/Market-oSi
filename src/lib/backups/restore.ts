@@ -130,6 +130,8 @@ const ADDED_COLUMNS: Array<{
   { table: 'Supply', column: 'nrFatures', type: 'text', value: () => null },
   { table: 'SaleItem', column: 'sasiaFaturuar', type: 'float8', value: () => 0 },
   { table: 'PersonalUse', column: 'sasiaFaturuar', type: 'float8', value: () => 0 },
+  // 10_numerimi — before it no supply had been edited.
+  { table: 'Supply', column: 'ndryshuarMe', type: 'timestamp', value: () => null },
 ]
 
 /**
@@ -142,6 +144,10 @@ const ADDED_COLUMNS: Array<{
 const ADDED_TABLES: string[] = [
   // 9_lista_blerjeve — before it there was no shopping list: empty list.
   'ShoppingListItem',
+  // 10_numerimi — before it there were no inventory counts. The lines depend
+  // only on a count, so both empty together is a correct state.
+  'InventoryCount',
+  'InventoryCountLine',
 ]
 
 /**

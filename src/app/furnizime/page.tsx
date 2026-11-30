@@ -8,7 +8,7 @@ import AccessDenied from '@/components/AccessDenied'
 import toast from 'react-hot-toast'
 import Modal from '@/components/ui/Modal'
 import PageHeader from '@/components/ui/PageHeader'
-import { formatCurrency, formatDate, toArray } from '@/lib/utils'
+import { formatCurrency, formatDate, formatDateTime, toArray } from '@/lib/utils'
 import { rowDelayStyle } from '@/lib/animation'
 import TableSkeleton from '@/components/ui/TableSkeleton'
 import ErrorState from '@/components/ui/ErrorState'
@@ -17,6 +17,7 @@ import {
   RiAddLine,
   RiDeleteBin6Line,
   RiArrowDownLine,
+  RiPencilLine,
 } from 'react-icons/ri'
 
 interface SupplyItemData {
@@ -39,6 +40,8 @@ interface Supply {
   /** Admin only — the API leaves these out for staff. */
   meTvsh?: boolean
   nrFatures?: string | null
+  /** When it was last edited; null = never. */
+  ndryshuarMe?: string | null
   createdAt: string
   items: SupplyItemData[]
 }
@@ -290,6 +293,14 @@ export default function FurnizimePage() {
                     </td>
                     <td className="table-td text-slate-500">
                       {formatDate(supply.data)}
+                      {supply.ndryshuarMe && (
+                        <span
+                          className="ml-2 text-[11px] font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap"
+                          title={`Ndryshuar më ${formatDateTime(supply.ndryshuarMe)}`}
+                        >
+                          ndryshuar
+                        </span>
+                      )}
                     </td>
                     <td className="table-td">
                       {supply.furnitor?.emri ? (
@@ -310,7 +321,7 @@ export default function FurnizimePage() {
                     <td className="table-td text-right font-semibold text-slate-900">
                       {formatCurrency(supply.totali)}
                     </td>
-                    <td className="table-td text-center">
+                    <td className="table-td text-center whitespace-nowrap">
                       <button
                         onClick={() => openDetails(supply)}
                         className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
@@ -318,6 +329,16 @@ export default function FurnizimePage() {
                       >
                         <RiArrowDownLine className="text-lg" />
                       </button>
+                      {role === 'admin' && (
+                        <Link
+                          href={`/furnizime/${supply.id}/ndrysho`}
+                          className="inline-block p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors align-middle"
+                          title="Ndrysho furnizimin"
+                          aria-label={`Ndrysho furnizimin #${supply.id}`}
+                        >
+                          <RiPencilLine className="text-lg" />
+                        </Link>
+                      )}
                     </td>
                     <td className="table-td text-center">
                       <button
@@ -355,6 +376,9 @@ export default function FurnizimePage() {
               <div>
                 <p className="text-xs text-slate-400 mb-0.5">Data</p>
                 <p className="font-medium text-slate-900">{formatDate(selectedSupply.data)}</p>
+                {selectedSupply.ndryshuarMe && (
+                  <p className="text-xs text-amber-700 mt-0.5">ndryshuar më {formatDateTime(selectedSupply.ndryshuarMe)}</p>
+                )}
               </div>
               {selectedSupply.nrFatures && (
                 <div>

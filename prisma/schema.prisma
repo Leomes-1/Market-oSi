@@ -78,6 +78,7 @@ model Product {
   supplyItems   SupplyItem[]
   personalUses  PersonalUse[]
   shoppingList  ShoppingListItem?
+  countLines    InventoryCountLine[]
 
   @@index([furnitorId])
 }
@@ -124,6 +125,9 @@ model Supply {
   meTvsh     Boolean      @default(false)
   /// Invoice number, optional.
   nrFatures  String?
+  /// When the supply was last edited (Furnizime → pencil); null = never.
+  /// Migration 10_numerimi; older snapshots restore null.
+  ndryshuarMe DateTime?
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @default(now()) @updatedAt
   items      SupplyItem[]
@@ -244,4 +248,47 @@ model UserRole {
   roli      String   @default("staff")
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
+}
+
+/// An inventory count ("Fillo numërimin" on Inventari). Open while
+/// `perfunduarMe` is null; it can be paused and continued on any device.
+/// At most one is open at a time: the partial unique index
+/// "InventoryCount_one_open" (migration 10_numerimi) enforces it, and Prisma
+/// cannot model it, so it is invisible here. Finishing never changes stock —
+/// the differences are fixed by hand afterwards. Snapshots taken before
+/// migration 10 restore with no counts.
+model InventoryCount {
+  id               Int                  @id @default(autoincrement())
+  filluarMe        DateTime             @default(now())
+  perfunduarMe     DateTime?
+  /// Who started it.
+  userEmail        String
+  /// Set on finishing: how many products there were to count then.
+  produkteGjithsej Int?
+  updatedAt        DateTime             @default(now()) @updatedAt
+  lines            InventoryCountLine[]
+}
+
+/// One counted product. `sasiaApp` is the app's stock at the moment it was
+/// counted; the difference is sasiaNumeruar − sasiaApp. Name, category, unit
+/// and purchase price are copied so a past count reads the same later.
+/// CHECKs: sasiaNumeruar >= 0, cmimiBlerjes >= 0.
+model InventoryCountLine {
+  id            Int            @id @default(autoincrement())
+  countId       Int
+  count         InventoryCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+  /// Null once the product is deleted; the line stays.
+  productId     Int?
+  product       Product?       @relation(fields: [productId], references: [id], onDelete: SetNull)
+  emriProduktit String
+  kategoria     String
+  njesia        String
+  sasiaApp      Float
+  sasiaNumeruar Float
+  cmimiBlerjes  Float
+  numeruarMe    DateTime       @default(now())
+  userEmail     String
+
+  @@unique([countId, productId])
+  @@index([productId])
 }

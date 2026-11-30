@@ -11,13 +11,26 @@ import {
   removeSupplyLine,
   unmarkLineInvoiced,
 } from '@/lib/inventari'
+import {
+  applySupplyEditPrices,
+  applySupplyEditStock,
+  parseSupplyDate,
+  parseSupplyItems,
+  resolveSupplyLines,
+  SUPPLY_INCLUDE,
+  supplyItemData,
+} from '@/lib/supplies-server'
+import type { Prisma } from '@prisma/client'
 
-const SUPPLY_INCLUDE = {
-  furnitor: { select: { id: true, emri: true } },
-  items: {
-    include: { product: { select: { id: true, emri: true, njesia: true } } },
-  },
-} as const
+/**
+ * Takes the supply's row lock for the rest of the transaction, so an edit,
+ * an invoice change and a delete of the same supply never interleave (each
+ * reads the lines and then changes stock by them).
+ */
+async function lockSupply(tx: Prisma.TransactionClient, id: number) {
+  const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "Supply" WHERE id = ${id} FOR UPDATE`
+  if (rows.length === 0) throw new ApiFailure('Furnizimi nuk u gjet', 404, 'NOT_FOUND')
+}
 
 export async function GET(
   _req: NextRequest,
@@ -41,8 +54,18 @@ export async function GET(
 }
 
 /**
- * Edits a supply's "Me TVSH" flag and invoice number (admin only — Inventari
- * data). Ticking it moves the supply's units on the shelf into invoiced
+ * Edits a supply (admin only).
+ *
+ * With `items` — the whole supply from the edit form ("Ndrysho furnizimin"):
+ * supplier, date, note, lines, "Me TVSH" and invoice number. Only the
+ * differences are applied, in one transaction: stock moves by each product's
+ * quantity difference, invoiced stock follows the old and new "Me TVSH", and
+ * removing or lowering units already sold is refused with the product named.
+ * "Përditëso" prices follow the same pending-price rule as a new supply.
+ * `ndryshuarMe` records when.
+ *
+ * Without `items` — only "Me TVSH" and the invoice number, from the details
+ * dialog. Ticking it moves the supply's units on the shelf into invoiced
  * stock; unticking takes them out again. Either is refused, with the product
  * named, when the units involved were already sold. kg lines have no stock,
  * so only the flag changes for them.
@@ -63,7 +86,14 @@ export async function PUT(
     const invoice = parseInvoiceFields(body)
     if (!invoice.ok) return badRequest(invoice.error)
 
+    if (body.items !== undefined) {
+      const supply = await editSupply(id, body, invoice)
+      scheduleSnapshot()
+      return NextResponse.json(supply)
+    }
+
     const supply = await prisma.$transaction(async (tx) => {
+      await lockSupply(tx, id)
       const existing = await tx.supply.findUnique({
         where: { id },
         include: { items: { include: { product: { select: { njesia: true } } } } },
@@ -104,6 +134,7 @@ export async function DELETE(
     if (id === null) return badRequest('ID i pavlefshëm')
 
     await prisma.$transaction(async (tx) => {
+      await lockSupply(tx, id)
       const supply = await tx.supply.findUnique({
         where: { id },
         include: { items: { include: { product: { select: { njesia: true } } } } },
@@ -134,3 +165,75 @@ export async function DELETE(
     return handleApiError(error, 'Supply DELETE')
   }
 }
+
+/** The full edit behind PUT with `items`. Throws ApiFailure for anything refused. */
+async function editSupply(
+  id: number,
+  body: { furnitorId?: unknown; data?: unknown; shenime?: unknown; items?: unknown },
+  invoice: { meTvsh: boolean; nrFatures: string | null }
+) {
+  const rawLines = parseSupplyItems(body.items)
+  if (!rawLines.ok) {
+    throw new ApiFailure(
+      Array.isArray(body.items) && body.items.length === 0
+        ? 'Furnizimi duhet të ketë të paktën një produkt. Për ta hequr të gjithë, fshije furnizimin.'
+        : rawLines.error,
+      400,
+      'VALIDATION'
+    )
+  }
+  const seen = new Set<number>()
+  for (const l of rawLines.value) {
+    if (seen.has(l.productId)) throw new ApiFailure('I njëjti produkt është dy herë në furnizim', 400, 'VALIDATION')
+    seen.add(l.productId)
+  }
+
+  const date = parseSupplyDate(body.data)
+  if (!date.ok) throw new ApiFailure(date.error, 400, 'VALIDATION')
+
+  let furnitorId: number | null = null
+  if (body.furnitorId !== undefined && body.furnitorId !== null && body.furnitorId !== '') {
+    furnitorId = Number(body.furnitorId)
+    if (!Number.isInteger(furnitorId) || furnitorId <= 0) {
+      throw new ApiFailure('Furnitori i pavlefshëm', 400, 'VALIDATION')
+    }
+  }
+
+  return prisma.$transaction(async (tx) => {
+    await lockSupply(tx, id)
+    // Each old line counts by its product's unit now, as DELETE does.
+    const existing = await tx.supply.findUniqueOrThrow({
+      where: { id },
+      include: { items: { include: { product: { select: { njesia: true } } } } },
+    })
+    const oldLines = existing.items.map((i) => ({ ...i, njesia: i.product.njesia }))
+
+    const { lines, totali } = await resolveSupplyLines(tx, rawLines.value)
+
+    // Stock first (refused here if units were already sold), then prices
+    // planned against the stock as it now stands.
+    await applySupplyEditStock(
+      tx,
+      { meTvsh: existing.meTvsh, lines: oldLines },
+      { meTvsh: invoice.meTvsh, lines }
+    )
+    await applySupplyEditPrices(tx, lines)
+
+    await tx.supplyItem.deleteMany({ where: { supplyId: id } })
+    return tx.supply.update({
+      where: { id },
+      data: {
+        furnitorId,
+        ...(date.value ? { data: date.value } : {}),
+        shenime: typeof body.shenime === 'string' && body.shenime.trim() ? body.shenime.trim() : null,
+        totali,
+        meTvsh: invoice.meTvsh,
+        nrFatures: invoice.nrFatures,
+        ndryshuarMe: new Date(),
+        items: { create: lines.map(supplyItemData) },
+      },
+      include: SUPPLY_INCLUDE,
+    })
+  })
+}
+
