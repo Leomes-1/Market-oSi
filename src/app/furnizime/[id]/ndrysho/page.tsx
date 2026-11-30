@@ -4,29 +4,18 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRole } from '@/contexts/RoleContext'
 import AccessDenied from '@/components/AccessDenied'
 import ErrorState from '@/components/ui/ErrorState'
-import SupplyForm, { type EditingSupply } from '@/components/furnizime/SupplyForm'
+import SupplyEditForm, { type SupplyToEdit } from '@/components/furnizime/SupplyEditForm'
 
-interface SupplyResponse {
-  id: number
-  furnitorId: number | null
-  furnitor: { id: number; emri: string } | null
-  data: string
-  shenime: string | null
-  meTvsh: boolean
-  nrFatures: string | null
-  items: Array<{ productId: number; sasia: number; cmimiBlerjes: number; cmimiShitjes: number | null }>
-}
-
-/** "Ndrysho furnizimin" (admin only): the Shto Furnizim form, prefilled from the supply. */
+/** "Edito furnizimin" (admin only): only the supply's own lines, like "Edito Faturën". */
 export default function NdryshoFurnizimPage({ params }: { params: { id: string } }) {
   const { role } = useRole()
-  const [supply, setSupply] = useState<EditingSupply | null>(null)
+  const [supply, setSupply] = useState<SupplyToEdit | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setError(null)
     try {
-      const res = await fetch(`/api/supplies/${encodeURIComponent(params.id)}`)
+      const res = await fetch(`/api/supplies/${encodeURIComponent(params.id)}`, { cache: 'no-store' })
       if (res.status === 401) {
         window.location.href = '/login'
         return
@@ -36,22 +25,7 @@ export default function NdryshoFurnizimPage({ params }: { params: { id: string }
         setError(body.error || 'Furnizimi nuk u ngarkua')
         return
       }
-      const s = body as SupplyResponse
-      setSupply({
-        id: s.id,
-        furnitorId: s.furnitorId,
-        furnitorEmri: s.furnitor?.emri ?? null,
-        data: s.data,
-        shenime: s.shenime,
-        meTvsh: s.meTvsh,
-        nrFatures: s.nrFatures,
-        items: s.items.map((i) => ({
-          productId: i.productId,
-          sasia: i.sasia,
-          cmimiBlerjes: i.cmimiBlerjes,
-          cmimiShitjes: i.cmimiShitjes,
-        })),
-      })
+      setSupply(body as SupplyToEdit)
     } catch {
       setError('Furnizimi nuk u ngarkua')
     }
@@ -70,5 +44,5 @@ export default function NdryshoFurnizimPage({ params }: { params: { id: string }
     )
   }
   if (!supply) return <div className="p-10 text-center text-slate-400 text-sm">Duke ngarkuar...</div>
-  return <SupplyForm editing={supply} />
+  return <SupplyEditForm key={supply.id} supply={supply} />
 }

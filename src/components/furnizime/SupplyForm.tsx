@@ -50,72 +50,33 @@ interface FromList {
   unticked: number
 }
 
-function dateString(d: Date) {
+function getTodayString() {
+  const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-function getTodayString() {
-  return dateString(new Date())
-}
-
-/** A saved supply opened for editing ("Ndrysho furnizimin", admin only). */
-export interface EditingSupply {
-  id: number
-  furnitorId: number | null
-  furnitorEmri: string | null
-  /** ISO date-time as the API returns it. */
-  data: string
-  shenime: string | null
-  meTvsh: boolean
-  nrFatures: string | null
-  items: Array<{ productId: number; sasia: number; cmimiBlerjes: number; cmimiShitjes: number | null }>
-}
-
-function supplierKeyOf(furnitorId: number | null) {
-  return furnitorId == null ? NO_SUPPLIER : String(furnitorId)
-}
-
-/**
- * "Shto Furnizim", and the same form for editing a saved supply. Editing
- * starts on the lines, prefilled from the supply; a product is removed by
- * clearing its quantity. Saving an edit sends the whole supply and the
- * server applies only the differences.
- */
-export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
+export default function SupplyForm() {
   const { role } = useRole()
   const router = useRouter()
   const { products, loading, refresh } = useCatalog()
-  const initialDate = editing ? dateString(new Date(editing.data)) : getTodayString()
 
   // Step 1 picks the supplier, step 2 enters quantities. Keeping it on a page
   // rather than in a modal gives the table the vertical space it needs and
   // survives a reload.
-  const [step, setStep] = useState<'supplier' | 'lines'>(editing ? 'lines' : 'supplier')
-  const [supplierKey, setSupplierKey] = useState<string | null>(
-    editing ? supplierKeyOf(editing.furnitorId) : null
-  )
+  const [step, setStep] = useState<'supplier' | 'lines'>('supplier')
+  const [supplierKey, setSupplierKey] = useState<string | null>(null)
   const [supplierSearch, setSupplierSearch] = useState('')
   const [productSearch, setProductSearch] = useState('')
-  const [data, setData] = useState(initialDate)
-  const [shenime, setShenime] = useState(editing?.shenime ?? '')
-  const [qty, setQty] = useState<Record<number, number>>(() =>
-    editing ? Object.fromEntries(editing.items.map((i) => [i.productId, i.sasia])) : {}
-  )
-  const [price, setPrice] = useState<Record<number, number>>(() =>
-    editing ? Object.fromEntries(editing.items.map((i) => [i.productId, i.cmimiBlerjes])) : {}
-  )
-  const [salePrice, setSalePrice] = useState<Record<number, number>>(() =>
-    editing
-      ? Object.fromEntries(
-          editing.items.filter((i) => i.cmimiShitjes != null).map((i) => [i.productId, i.cmimiShitjes as number])
-        )
-      : {}
-  )
+  const [data, setData] = useState(getTodayString())
+  const [shenime, setShenime] = useState('')
+  const [qty, setQty] = useState<Record<number, number>>({})
+  const [price, setPrice] = useState<Record<number, number>>({})
+  const [salePrice, setSalePrice] = useState<Record<number, number>>({})
   const [updatePrice, setUpdatePrice] = useState<Record<number, boolean>>({})
-  const [extraIds, setExtraIds] = useState<number[]>(() => editing?.items.map((i) => i.productId) ?? [])
+  const [extraIds, setExtraIds] = useState<number[]>([])
   // Inventari (admin only): the supply came with a VAT invoice.
-  const [meTvsh, setMeTvsh] = useState(editing?.meTvsh ?? false)
-  const [nrFatures, setNrFatures] = useState(editing?.nrFatures ?? '')
+  const [meTvsh, setMeTvsh] = useState(false)
+  const [nrFatures, setNrFatures] = useState('')
   const [saving, setSaving] = useState(false)
   // Set when the page was opened from the shopping list and the list loaded.
   const [fromList, setFromList] = useState<FromList | null>(null)
@@ -127,7 +88,7 @@ export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
 
   // Prefill from the shopping list: its quantities and its own prices.
   useEffect(() => {
-    if (editing || !openedFromList()) return
+    if (!openedFromList()) return
     let cancelled = false
     setListLoading(true)
     ;(async () => {
@@ -161,8 +122,6 @@ export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
     return () => {
       cancelled = true
     }
-    // Runs once on mount; `editing` never changes for a mounted form.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Suppliers are derived from the catalogue, so the page needs no extra fetch.
@@ -192,13 +151,7 @@ export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
     return q ? suppliers.filter((s) => s.emri.toLowerCase().includes(q)) : suppliers
   }, [suppliers, supplierSearch])
 
-  // A supplier with no products in the catalogue is missing from `suppliers`;
-  // an edited supply still keeps it while it isn't changed.
-  const keptSupplier =
-    editing && supplierKey === supplierKeyOf(editing.furnitorId)
-      ? { id: editing.furnitorId, emri: editing.furnitorEmri ?? 'Pa furnitor' }
-      : null
-  const chosen = suppliers.find((s) => s.key === supplierKey) ?? keptSupplier
+  const chosen = suppliers.find((s) => s.key === supplierKey) ?? null
 
   const supplierProducts = useMemo(() => {
     if (!supplierKey) return []
@@ -211,12 +164,11 @@ export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
     const extras = extraIds
       .map((id) => products.find((p) => p.id === id))
       .filter((p): p is CatalogProduct => !!p && !own.some((o) => o.id === p.id))
-    // From the shopping list, or editing a supply: its products first, in
-    // their order, then the rest of the supplier's catalogue.
-    const pinnedIds = fromList?.productIds ?? editing?.items.map((i) => i.productId)
-    if (pinnedIds) {
-      const listedIds = new Set(pinnedIds)
-      const listed = pinnedIds
+    if (fromList) {
+      // From the shopping list: its products first, in list order, then the
+      // rest of the supplier's catalogue.
+      const listedIds = new Set(fromList.productIds)
+      const listed = fromList.productIds
         .map((id) => products.find((p) => p.id === id))
         .filter((p): p is CatalogProduct => !!p)
       return [
@@ -226,7 +178,7 @@ export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
       ]
     }
     return [...own, ...extras]
-  }, [products, supplierKey, extraIds, fromList, editing])
+  }, [products, supplierKey, extraIds, fromList])
 
   // Seed the per-row purchase price from the product once the supplier is set.
   useEffect(() => {
@@ -304,9 +256,8 @@ export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
   function chooseSupplier(key: string) {
     setSupplierKey(key)
     setProductSearch('')
-    // From the list (or editing) the quantities are the point: changing the
-    // supplier keeps them.
-    if (!fromList && !editing) {
+    // From the list the quantities are the point: changing the supplier keeps them.
+    if (!fromList) {
       setQty({})
       setUpdatePrice({})
     }
@@ -365,42 +316,11 @@ export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
 
   async function save() {
     if (entered.length === 0) {
-      toast.error(
-        editing
-          ? 'Furnizimi duhet të ketë të paktën një produkt. Për ta hequr të gjithë, fshije furnizimin.'
-          : 'Shto sasi për të paktën një produkt'
-      )
+      toast.error('Shto sasi për të paktën një produkt')
       return
     }
     setSaving(true)
     try {
-      if (editing) {
-        // The whole supply; the server applies only the differences.
-        const res = await fetch(`/api/supplies/${editing.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            furnitorId: chosen?.id ?? null,
-            // The date only when changed, so the stored time stays as it was.
-            ...(data !== initialDate ? { data } : {}),
-            shenime: shenime || null,
-            items: entered,
-            meTvsh,
-            nrFatures: nrFatures.trim() || null,
-          }),
-        })
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}))
-          // The server names the product when units were already sold.
-          toast.error(body.error || 'Gabim gjatë ruajtjes', { duration: 8000 })
-          return
-        }
-        toast.success('Furnizimi u ndryshua')
-        await refresh()
-        router.push('/furnizime')
-        return
-      }
-
       const res = await fetch('/api/supplies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -454,7 +374,7 @@ export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
     router.push('/furnizime')
   }
 
-  if (!role || !(editing ? ['admin'] : ['admin', 'staff']).includes(role)) return <AccessDenied />
+  if (!role || !['admin', 'staff'].includes(role)) return <AccessDenied />
 
   const listBanner = (listLoading || fromList) && (
     <div className="px-4 sm:px-6 lg:px-8 py-2.5 border-b border-blue-100 bg-blue-50 text-sm text-blue-800 flex-shrink-0">
@@ -496,15 +416,12 @@ export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
           >
             <RiArrowLeftLine className="text-xl" />
           </Link>
-          <h1 className="text-xl font-bold text-slate-900">
-            {editing ? `Ndrysho Furnizimin #${editing.id}` : 'Shto Furnizim'}
-          </h1>
+          <h1 className="text-xl font-bold text-slate-900">Shto Furnizim</h1>
         </div>
         <p className="text-sm text-slate-500 pl-7">
           {step === 'supplier'
             ? 'Zgjidh furnitorin për të vazhduar'
-            : `${chosen?.emri ?? 'Pa furnitor'} · ${supplierProducts.length} produkte`}
-          {editing && step === 'lines' && ' · për ta hequr një produkt, fshi sasinë e tij'}
+            : `${chosen?.emri} · ${supplierProducts.length} produkte`}
         </p>
       </div>
 
@@ -681,7 +598,7 @@ export default function SupplyForm({ editing }: { editing?: EditingSupply }) {
                   ) : (
                     <>
                       <RiCheckLine className="text-lg" />
-                      {editing ? 'Ruaj ndryshimet' : 'Ruaj Furnizimin'}
+                      Ruaj Furnizimin
                     </>
                   )}
                 </button>
