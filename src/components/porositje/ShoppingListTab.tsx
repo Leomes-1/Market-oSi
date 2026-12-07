@@ -21,7 +21,7 @@ import {
   type PlannedSupply,
   type ShoppingListLine,
 } from '@/lib/shopping-list'
-import { formatAmount, formatCurrency } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 import { hasBoxSize, isWeightedUnit, MAX_BOX_SIZE } from '@/lib/validation'
 import { rowDelayStyle } from '@/lib/animation'
 import {
@@ -880,7 +880,7 @@ export default function ShoppingListTab() {
             title="Çmimi i blerjes — vetëm për këtë listë, produkti nuk ndryshon"
           />
           <span className="ml-auto sm:ml-0 sm:w-24 text-right text-sm font-semibold text-slate-800 tabular-nums whitespace-nowrap">
-            {total > 0 ? formatAmount(total) : <span className="text-slate-300">—</span>}
+            {total > 0 ? formatCurrency(total) : <span className="text-slate-300">—</span>}
           </span>
         </div>
       </div>

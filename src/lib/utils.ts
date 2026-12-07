@@ -4,15 +4,6 @@ export function formatCurrency(amount: number): string {
   return `${amount.toFixed(0)} L`
 }
 
-/**
- * Like formatCurrency, but keeps the cents when there are any:
- * 220.27 → "220.27 L", 220 → "220 L" (rounded to 2 decimals first).
- */
-export function formatAmount(amount: number): string {
-  const r = Math.round(amount * 100) / 100
-  return Number.isInteger(r) ? `${r} L` : `${r.toFixed(2)} L`
-}
-
 export function formatDate(date: string | Date): string {
   const d = new Date(date)
   return d.toLocaleDateString('sq-AL', {
