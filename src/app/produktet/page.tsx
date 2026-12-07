@@ -22,6 +22,7 @@ import {
   RiFilterLine,
   RiCloseLine,
   RiBarcodeLine,
+  RiPriceTag3Line,
 } from 'react-icons/ri'
 
 interface Supplier {
@@ -60,8 +61,25 @@ const emptyForm = {
   sasiaPakete: '',
 }
 
+/**
+ * The admin's own marker: a purchase price ending in .27 (220.27) means
+ * "price not confirmed yet". Compared on whole cents, so float noise in the
+ * stored value doesn't hide one.
+ */
+function endsIn27(price: number | null | undefined): boolean {
+  if (price == null || !Number.isFinite(price) || price < 0) return false
+  return Math.round(price * 100) % 100 === 27
+}
+
+/** "Çmime për t'u kontrolluar": the current or the pending purchase price carries the marker. */
+function needsPriceCheck(p: CatalogProduct): boolean {
+  return endsIn27(p.cmimiBlerjes) || endsIn27(p.cmimiBlerjesRi)
+}
+
 export default function ProduktetPage() {
   const { role } = useRole()
+  // Admin only: staff never get the filter (see below).
+  const [vetemKontroll, setVetemKontroll] = useState(false)
   const { products: allProducts, search, loading, error, refresh: refreshCatalog } = useCatalog()
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [kerkimi, setKerkimi] = useState('')
@@ -81,11 +99,19 @@ export default function ProduktetPage() {
   // or a scanner firing thirteen characters in 100 ms — costs no requests at
   // all. Previously every keystroke issued its own /api/products call and the
   // responses raced, which is what made partial matches flash on screen.
+  const kontrollOn = role === 'admin' && vetemKontroll
   const safeProducts = useMemo(() => {
     let list = search(kerkimi)
     if (kategoriaFilter) list = list.filter((p) => p.kategoria === kategoriaFilter)
+    if (kontrollOn) list = list.filter(needsPriceCheck)
     return list
-  }, [search, kerkimi, kategoriaFilter])
+  }, [search, kerkimi, kategoriaFilter, kontrollOn])
+
+  // Over the whole catalogue, so the number doesn't move while searching.
+  const kontrollCount = useMemo(
+    () => (role === 'admin' ? allProducts.filter(needsPriceCheck).length : 0),
+    [allProducts, role]
+  )
 
   useEffect(() => {
     fetch('/api/suppliers')
@@ -276,6 +302,22 @@ export default function ProduktetPage() {
               ))}
             </select>
           </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setVetemKontroll((v) => !v)}
+              aria-pressed={vetemKontroll}
+              title="Produktet me çmim blerjeje (aktual ose në pritje) që mbaron me .27"
+              className={`flex items-center justify-center gap-2 whitespace-nowrap ${
+                vetemKontroll
+                  ? 'btn-secondary border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                  : 'btn-secondary'
+              }`}
+            >
+              <RiPriceTag3Line className="flex-shrink-0" />
+              Çmime për t&apos;u kontrolluar ({kontrollCount})
+            </button>
+          )}
         </div>
       </div>
 
