@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-helpers'
 import { badRequest, handleApiError, notFound, parseId, success } from '@/lib/api'
-import { tracksStock, validatePrice, validateQuantity } from '@/lib/validation'
+import { tracksStock, validateBoxSize, validatePrice, validateQuantity } from '@/lib/validation'
 import { scheduleSnapshot } from '@/lib/backups/snapshot'
 import { productForRole } from '@/lib/sale-visibility'
 
@@ -81,6 +81,11 @@ export async function PUT(
       return badRequest('Stoku minimal i pavlefshëm')
     }
 
+    // Box size: changed only when sent (older clients don't send it), but
+    // always cleared when the product is (or becomes) a weighed unit.
+    const box = validateBoxSize('sasiaPakete' in body ? body.sasiaPakete : existing.sasiaPakete, unit)
+    if (!box.ok) return badRequest(box.error)
+
     // Non-admins cannot move prices — their submitted values are discarded in
     // favour of what is already stored.
     let nextBlerjes = existing.cmimiBlerjes
@@ -128,6 +133,7 @@ export async function PUT(
           cmimiBlerjes: nextBlerjes,
           cmimiShitjes: nextShitjes,
           njesia: unit,
+          sasiaPakete: box.value,
           furnitorId: furnitorId ? Number(furnitorId) : null,
           barcodes: {
             deleteMany: {},

@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client'
-import { tracksStock } from './validation'
+import { hasBoxSize, tracksStock } from './validation'
 import { pendingLabel } from './pricing'
 import type { ShoppingListLine } from './shopping-list'
 
@@ -25,6 +25,7 @@ export const LIST_SELECT = {
       cmimiBlerjesRi: true,
       cmimiShitjesRi: true,
       sasiaVjeter: true,
+      sasiaPakete: true,
     },
   },
 } satisfies Prisma.ShoppingListItemSelect
@@ -48,6 +49,7 @@ export function toListLine(row: ListRow): ShoppingListLine {
     stoku: row.product && tracksStock(njesia) ? row.product.sasia : null,
     furnitorId: row.product?.furnitorId ?? null,
     furnitorEmri: row.product?.furnitor?.emri ?? null,
+    sasiaPakete: row.product && hasBoxSize(njesia) ? row.product.sasiaPakete : null,
     produkti: row.product
       ? {
           cmimiBlerjes: row.product.cmimiBlerjes,

@@ -7,9 +7,12 @@ import BarcodeField, { type BarcodeFieldHandle } from '@/components/pos/BarcodeF
 import Modal from '@/components/ui/Modal'
 import ErrorState from '@/components/ui/ErrorState'
 import { useRole } from '@/contexts/RoleContext'
-import { lookupBarcode, refreshCatalog, useCatalog, type CatalogProduct } from '@/lib/catalog'
+import { lookupBarcode, refreshCatalog, upsertCatalog, useCatalog, type CatalogProduct } from '@/lib/catalog'
 import { findProducts, searchIndex } from '@/lib/product-search'
+import { buildListPdf, downloadPdf, preloadListPdf, shareOrDownloadPdf } from '@/lib/shopping-list-pdf'
 import {
+  addStep,
+  boxLabel,
   groupBySupplier,
   listTotals,
   planSupplies,
@@ -19,7 +22,7 @@ import {
   type ShoppingListLine,
 } from '@/lib/shopping-list'
 import { formatCurrency } from '@/lib/utils'
-import { isWeightedUnit } from '@/lib/validation'
+import { hasBoxSize, isWeightedUnit, MAX_BOX_SIZE } from '@/lib/validation'
 import { rowDelayStyle } from '@/lib/animation'
 import {
   RiAddLine,
@@ -27,10 +30,12 @@ import {
   RiCloseCircleLine,
   RiDeleteBin6Line,
   RiEditLine,
+  RiFilePdf2Line,
   RiLayoutGridLine,
   RiListUnordered,
   RiLoader4Line,
   RiRefreshLine,
+  RiShareForwardLine,
   RiShoppingCart2Line,
   RiTimeLine,
   RiTruckLine,
@@ -139,6 +144,10 @@ export default function ShoppingListTab() {
   const swapTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [batch, setBatch] = useState<Batch | null>(null)
   const [removingBought, setRemovingBought] = useState(false)
+  // "kuti: 24" opened on one line: the typed box size.
+  const [boxEdit, setBoxEdit] = useState<{ lineId: number; value: string } | null>(null)
+  const [savingBox, setSavingBox] = useState(false)
+  const [pdfBusy, setPdfBusy] = useState<'download' | 'share' | null>(null)
 
   const barcodeRef = useRef<BarcodeFieldHandle>(null)
   const qtyRefs = useRef<Map<number, HTMLInputElement>>(new Map())
@@ -339,20 +348,22 @@ export default function ShoppingListTab() {
 
   async function addProduct(product: CatalogProduct) {
     const listed = linesRef.current.find((l) => l.productId === product.id)
+    // One box when the product has a box size, else 1 — the server adds the same.
+    const step = addStep(listed ? listed.sasiaPakete : product.sasiaPakete)
 
     // A quantity typed on this line and not yet saved: add on top of it here,
-    // otherwise the queued value would overwrite the server's +1.
+    // otherwise the queued value would overwrite the server's add.
     if (listed && pending.current.get(listed.id)?.fields.sasia !== undefined) {
-      const sasia = listed.sasia + 1
+      const sasia = listed.sasia + step
       edit(listed.id, { sasia })
       barcodeRef.current?.flash('success', `${product.emri} · ${sasia}`, 900)
       flashLine(listed.id)
       return
     }
 
-    // Show the +1 at once; the server's answer then confirms it.
+    // Show the add at once; the server's answer then confirms it.
     if (listed) {
-      setLines((prev) => prev.map((l) => (l.id === listed.id ? { ...l, sasia: l.sasia + 1 } : l)))
+      setLines((prev) => prev.map((l) => (l.id === listed.id ? { ...l, sasia: l.sasia + step } : l)))
       flashLine(listed.id)
     }
 
@@ -443,6 +454,73 @@ export default function ShoppingListTab() {
       toast.error('Rreshti nuk u shtua — kontrollo lidhjen')
     } finally {
       setAddingFree(false)
+    }
+  }
+
+  // ── Box size ("kuti: 24") ────────────────────────────────────────────────
+
+  async function saveBox(line: ShoppingListLine) {
+    if (!boxEdit || boxEdit.lineId !== line.id || line.productId === null || savingBox) return
+    const raw = boxEdit.value.trim()
+    const n = raw === '' ? null : Number(raw)
+    if (n !== null && (!Number.isInteger(n) || n <= 0 || n > MAX_BOX_SIZE)) {
+      toast.error('Copë në kuti duhet të jetë numër i plotë mbi 0')
+      return
+    }
+    if (n === line.sasiaPakete) {
+      setBoxEdit(null)
+      return
+    }
+    setSavingBox(true)
+    try {
+      const res = await fetch(`/api/products/${line.productId}/pakete`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sasiaPakete: n }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(body.error || 'Kutia nuk u ruajt')
+        return
+      }
+      const product = body as CatalogProduct
+      upsertCatalog([product])
+      setLines((prev) =>
+        prev.map((l) => (l.productId === product.id ? { ...l, sasiaPakete: product.sasiaPakete } : l))
+      )
+      setBoxEdit(null)
+      toast.success(n === null ? `${line.emri}: kutia u hoq` : `${line.emri}: ${n} copë në kuti`)
+    } catch {
+      toast.error('Kutia nuk u ruajt — kontrollo lidhjen')
+    } finally {
+      setSavingBox(false)
+    }
+  }
+
+  // ── PDF ──────────────────────────────────────────────────────────────────
+
+  // Load jsPDF shortly after the list opens, so "Dërgo në telefon" can open
+  // the share sheet while the tap still counts (see preloadListPdf).
+  useEffect(() => {
+    const t = setTimeout(() => void preloadListPdf().catch(() => {}), 1500)
+    return () => clearTimeout(t)
+  }, [])
+
+  async function makePdf(mode: 'download' | 'share') {
+    if (pdfBusy || linesRef.current.length === 0) return
+    setPdfBusy(mode)
+    try {
+      // What is on screen, including edits still being saved.
+      const pdf = await buildListPdf(linesRef.current, view === 'grouped')
+      if (mode === 'download') {
+        downloadPdf(pdf)
+      } else if ((await shareOrDownloadPdf(pdf)) === 'downloaded') {
+        toast('Dërgimi nuk mbështetet këtu — PDF u shkarkua')
+      }
+    } catch {
+      toast.error('PDF nuk u krijua')
+    } finally {
+      setPdfBusy(null)
     }
   }
 
@@ -649,6 +727,7 @@ export default function ShoppingListTab() {
   function renderRow(line: ShoppingListLine) {
     const i = orderIndex.get(line.id) ?? 0
     const total = line.sasia * line.cmimiBlerjes
+    const box = boxLabel(line.sasia, line.sasiaPakete)
     return (
       <div
         key={line.id}
@@ -679,16 +758,75 @@ export default function ShoppingListTab() {
           >
             {line.emri}
           </p>
-          <p className="text-xs text-slate-400">
+          <div className="text-xs text-slate-400 flex flex-wrap items-center gap-x-1">
             {line.productId === null ? (
               <span className="text-amber-600">jo në katalog</span>
             ) : (
               <>
-                {line.njesia}
-                {line.stoku !== null && ` · stoku ${line.stoku}`}
+                <span>
+                  {line.njesia}
+                  {line.stoku !== null && ` · stoku ${line.stoku}`}
+                </span>
+                {hasBoxSize(line.njesia) &&
+                  (boxEdit?.lineId === line.id ? (
+                    <span className="inline-flex items-center gap-1">
+                      <span>· kuti:</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="1"
+                        step="1"
+                        autoFocus
+                        value={boxEdit.value}
+                        onChange={(e) => setBoxEdit({ lineId: line.id, value: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            void saveBox(line)
+                          } else if (e.key === 'Escape') {
+                            setBoxEdit(null)
+                          }
+                        }}
+                        placeholder="copë"
+                        disabled={savingBox}
+                        className="input py-0.5 px-1.5 text-xs w-16 text-center tabular-nums"
+                        aria-label={`Copë në kuti: ${line.emri}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void saveBox(line)}
+                        disabled={savingBox}
+                        className="p-1 text-green-600 hover:bg-green-50 rounded"
+                        aria-label="Ruaj kutinë"
+                        title="Ruaj (ndryshon produktin)"
+                      >
+                        {savingBox ? <RiLoader4Line className="animate-spin" /> : <RiCheckLine />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBoxEdit(null)}
+                        disabled={savingBox}
+                        className="p-1 text-slate-400 hover:bg-slate-100 rounded"
+                        aria-label="Anulo"
+                      >
+                        <RiCloseCircleLine />
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBoxEdit({ lineId: line.id, value: line.sasiaPakete ? String(line.sasiaPakete) : '' })
+                      }
+                      className="text-blue-600 hover:text-blue-800 hover:underline"
+                      title="Copë në kuti/pako — ruhet te produkti"
+                    >
+                      · {line.sasiaPakete ? `kuti: ${line.sasiaPakete}` : '+ kuti'}
+                    </button>
+                  ))}
               </>
             )}
-          </p>
+          </div>
         </div>
 
         <button
@@ -720,6 +858,7 @@ export default function ShoppingListTab() {
             className="input py-1.5 text-sm text-center w-20 tabular-nums"
             aria-label={`Sasia: ${line.emri}`}
           />
+          {box && <span className="text-xs text-slate-500 whitespace-nowrap tabular-nums">{box}</span>}
           <span className="text-slate-300 text-sm">×</span>
           <input
             type="number"
@@ -1061,6 +1200,26 @@ export default function ShoppingListTab() {
           >
             <RiDeleteBin6Line />
             Pastro listën
+          </button>
+          <button
+            type="button"
+            onClick={() => void makePdf('download')}
+            disabled={pdfBusy !== null}
+            className="btn-secondary flex items-center justify-center gap-2"
+            title={view === 'grouped' ? 'PDF i ndarë sipas furnitorit' : 'PDF i listës'}
+          >
+            {pdfBusy === 'download' ? <RiLoader4Line className="animate-spin" /> : <RiFilePdf2Line />}
+            Shkarko PDF
+          </button>
+          <button
+            type="button"
+            onClick={() => void makePdf('share')}
+            disabled={pdfBusy !== null}
+            className="btn-secondary flex items-center justify-center gap-2"
+            title="WhatsApp, Viber, email... ose ruaje"
+          >
+            {pdfBusy === 'share' ? <RiLoader4Line className="animate-spin" /> : <RiShareForwardLine />}
+            Dërgo në telefon
           </button>
           <div className="sm:ml-auto flex flex-col sm:items-end gap-1">
             <div className="flex flex-col-reverse sm:flex-row gap-2">

@@ -109,6 +109,32 @@ export function validatePrice(raw: unknown, label: string): Validated<number> {
   return { ok: true, value: price }
 }
 
+/** Largest box/pack size accepted — catches a barcode typed into the field. */
+export const MAX_BOX_SIZE = 10_000
+
+/** Whether a product of this unit can have a box size (counted units only). */
+export function hasBoxSize(njesia: string | null | undefined): boolean {
+  return !isWeightedUnit(njesia)
+}
+
+/**
+ * Product.sasiaPakete ("Copë në kuti/pako"): empty/null clears it; otherwise a
+ * whole number from 1 to MAX_BOX_SIZE. Weighed units never have one, so it is
+ * cleared for them whatever was sent.
+ */
+export function validateBoxSize(raw: unknown, njesia: string | null | undefined): Validated<number | null> {
+  if (!hasBoxSize(njesia)) return { ok: true, value: null }
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    return { ok: true, value: null }
+  }
+  const n = toFiniteNumber(raw)
+  if (n === null || !Number.isInteger(n) || n <= 0) {
+    return { ok: false, error: 'Copë në kuti/pako duhet të jetë numër i plotë mbi 0' }
+  }
+  if (n > MAX_BOX_SIZE) return { ok: false, error: 'Copë në kuti/pako është shumë e madhe' }
+  return { ok: true, value: n }
+}
+
 /**
  * Collapses repeated productIds into one line, summing their quantities, so a
  * cart holding the same product twice is checked against stock once rather

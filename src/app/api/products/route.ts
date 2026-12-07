@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-helpers'
 import { badRequest, handleApiError } from '@/lib/api'
-import { validatePrice, validateQuantity } from '@/lib/validation'
+import { validateBoxSize, validatePrice, validateQuantity } from '@/lib/validation'
 import { lowStockWhere } from '@/lib/low-stock'
 import { scheduleSnapshot } from '@/lib/backups/snapshot'
 import { productForRole } from '@/lib/sale-visibility'
@@ -85,6 +85,7 @@ export async function POST(req: NextRequest) {
       cmimiShitjes,
       njesia,
       furnitorId,
+      sasiaPakete,
     } = body
 
     if (!emri || !kategoria || cmimiBlerjes == null || cmimiShitjes == null) {
@@ -114,6 +115,9 @@ export async function POST(req: NextRequest) {
       return badRequest('Stoku minimal i pavlefshëm')
     }
 
+    const box = validateBoxSize(sasiaPakete, unit)
+    if (!box.ok) return badRequest(box.error)
+
     const validBarcodes: string[] = Array.isArray(barcodes)
       ? (barcodes as string[]).map((b) => String(b).trim()).filter(Boolean)
       : []
@@ -137,6 +141,7 @@ export async function POST(req: NextRequest) {
         // Loose kg goods go straight onto the POS tiles; an admin can take
         // one off with ×. Other units start off the tiles.
         neArke: unit === 'kg',
+        sasiaPakete: box.value,
         furnitorId: furnitorId ? Number(furnitorId) : null,
         barcodes: {
           create: validBarcodes.map((barcode) => ({ barcode })),

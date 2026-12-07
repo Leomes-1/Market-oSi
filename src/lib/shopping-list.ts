@@ -21,6 +21,8 @@ export interface ShoppingListLine {
   /** The product's supplier now (null: none, or a free-text line). */
   furnitorId: number | null
   furnitorEmri: string | null
+  /** Pieces in one box of the product (catalogue, counted units); else null. */
+  sasiaPakete: number | null
   /**
    * The product's own prices now (catalogue lines only), so "Ndaj sipas
    * furnitorit" can offer to update them when the list price differs.
@@ -167,6 +169,23 @@ const PRICE_EPS = 0.005
 /** A ✓ catalogue line whose list price differs from the product's purchase price now. */
 export function priceChanged(line: ShoppingListLine): boolean {
   return line.produkti !== null && Math.abs(line.cmimiBlerjes - line.produkti.cmimiBlerjes) > PRICE_EPS
+}
+
+/**
+ * How a quantity reads in boxes: "= 3 kuti" when it is a whole number of
+ * boxes, "2 kuti + 5 copë" otherwise. Null with no box size, or under one box
+ * (the quantity alone already says it).
+ */
+export function boxLabel(sasia: number, sasiaPakete: number | null): string | null {
+  if (!sasiaPakete || sasiaPakete <= 0 || !Number.isFinite(sasia) || sasia < sasiaPakete) return null
+  const kuti = Math.floor(sasia / sasiaPakete)
+  const cope = Number((sasia - kuti * sasiaPakete).toFixed(3))
+  return cope === 0 ? `= ${kuti} kuti` : `${kuti} kuti + ${cope} copë`
+}
+
+/** How much one add (scan, search, tile) puts on the list: one box, else 1. */
+export function addStep(sasiaPakete: number | null | undefined): number {
+  return sasiaPakete && sasiaPakete > 0 ? sasiaPakete : 1
 }
 
 /** Line totals for the header: everything, ticked, and what is left. */

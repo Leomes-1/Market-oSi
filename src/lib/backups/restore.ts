@@ -132,6 +132,8 @@ const ADDED_COLUMNS: Array<{
   { table: 'PersonalUse', column: 'sasiaFaturuar', type: 'float8', value: () => 0 },
   // 10_numerimi — before it no supply had been edited.
   { table: 'Supply', column: 'ndryshuarMe', type: 'timestamp', value: () => null },
+  // 11_sasia_pakete — before it no product had a box size.
+  { table: 'Product', column: 'sasiaPakete', type: 'int4', value: () => null },
 ]
 
 /**

@@ -28,6 +28,8 @@ export interface CatalogProduct {
   neArke: boolean
   /** Tile group chosen by an admin; null = automatic. See lib/tile-groups. */
   grupiArke: string | null
+  /** Pieces in one box/pack; null = not set (always null for weighed units). */
+  sasiaPakete: number | null
 }
 
 export const CATALOG_SELECT = {
@@ -47,6 +49,7 @@ export const CATALOG_SELECT = {
   sasiaVjeter: true,
   neArke: true,
   grupiArke: true,
+  sasiaPakete: true,
 } satisfies Prisma.ProductSelect
 
 type CatalogRow = Prisma.ProductGetPayload<{ select: typeof CATALOG_SELECT }>
@@ -69,5 +72,6 @@ export function toCatalogProduct(p: CatalogRow, showCost: boolean): CatalogProdu
     sasiaVjeter: p.sasiaVjeter,
     neArke: p.neArke,
     grupiArke: p.grupiArke,
+    sasiaPakete: p.sasiaPakete,
   }
 }

@@ -69,6 +69,12 @@ model Product {
   /// the name and category. Validated by the API, not the database. Added in
   /// migration 7_product_pos_group; older snapshots restore as null.
   grupiArke     String?
+  /// Pieces in one box/pack ("Copë në kuti/pako"); null = not set. Lista e
+  /// blerjeve adds the product one box at a time when set. Counted products
+  /// only: the API keeps it null for weighed units. Guarded by the CHECK
+  /// "Product_sasiaPakete_positive" (null or > 0) from migration
+  /// 11_sasia_pakete; older snapshots restore as null.
+  sasiaPakete   Int?
   furnitorId    Int?
   furnitor      Supplier?        @relation(fields: [furnitorId], references: [id])
   createdAt     DateTime         @default(now())

@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireRole } from '@/lib/auth-helpers'
 import { badRequest, handleApiError, notFound, success } from '@/lib/api'
 import { scheduleSnapshot } from '@/lib/backups/snapshot'
-import { checkListName, checkListPrice, checkListQuantity } from '@/lib/shopping-list'
+import { checkListName, checkListPrice, checkListQuantity, LIST_MAX_VALUE } from '@/lib/shopping-list'
 import { LIST_SELECT, toListLine } from '@/lib/shopping-list-server'
 
 export const dynamic = 'force-dynamic'
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic'
  * Lista e blerjeve — one list for the whole shop, admin and staff.
  *
  *   GET     every line, in the order added
- *   POST    { productId }                 add a product, or +1 if it is listed
+ *   POST    { productId }                 add a product, or one more box (+1 without a box size) if listed
  *           { emri, sasia, cmimiBlerjes } add a free-text line
  *   DELETE  clear the list; ?bought=<ids> removes only those lines still ticked
  */
@@ -47,15 +47,19 @@ export async function POST(req: NextRequest) {
       if (!Number.isInteger(productId) || productId <= 0) return badRequest('Produkt i pavlefshëm')
 
       // One statement, so two devices scanning the same product at once both
-      // count: the unique index on productId turns the second insert into +1.
+      // count: the unique index on productId turns the second insert into an
+      // add. Each add is one box when the product has a box size, else 1
+      // (EXCLUDED is the row the insert would have made). sasiaPakete is
+      // always null for weighed units (the API keeps it so).
       // Name, unit and price come from the product as it is now.
       const rows = await prisma.$queryRaw<{ id: number }[]>`
         INSERT INTO "ShoppingListItem" ("productId", "emri", "njesia", "sasia", "cmimiBlerjes", "updatedAt")
-        SELECT p."id", p."emri", p."njesia", 1, GREATEST(p."cmimiBlerjes", 0), now()
+        SELECT p."id", p."emri", p."njesia", COALESCE(p."sasiaPakete", 1), GREATEST(p."cmimiBlerjes", 0), now()
         FROM "Product" p
         WHERE p."id" = ${productId}
         ON CONFLICT ("productId") DO UPDATE
-          SET "sasia" = "ShoppingListItem"."sasia" + 1, "updatedAt" = now()
+          SET "sasia" = LEAST("ShoppingListItem"."sasia" + EXCLUDED."sasia", ${LIST_MAX_VALUE}::double precision),
+              "updatedAt" = now()
         RETURNING "id"`
       if (rows.length === 0) return notFound('Produkti nuk u gjet')
       id = rows[0].id

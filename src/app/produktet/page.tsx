@@ -9,7 +9,7 @@ import PageHeader from '@/components/ui/PageHeader'
 import { formatCurrency, formatPercent, isLowStock, marginPercent, toArray } from '@/lib/utils'
 import { useCatalog, type CatalogProduct } from '@/lib/catalog'
 import { pendingLabel } from '@/lib/pricing'
-import { tracksStock } from '@/lib/validation'
+import { hasBoxSize, tracksStock } from '@/lib/validation'
 import SearchInput, { type SearchInputHandle } from '@/components/ui/SearchInput'
 import { rowDelayStyle } from '@/lib/animation'
 import TableSkeleton from '@/components/ui/TableSkeleton'
@@ -56,6 +56,8 @@ const emptyForm = {
   cmimiShitjes: '',
   njesia: 'copë',
   furnitorId: '',
+  /** "Copë në kuti/pako" — empty = not set. */
+  sasiaPakete: '',
 }
 
 export default function ProduktetPage() {
@@ -112,6 +114,7 @@ export default function ProduktetPage() {
       cmimiShitjes: String(product.cmimiShitjes),
       njesia: product.njesia,
       furnitorId: product.furnitorId ? String(product.furnitorId) : '',
+      sasiaPakete: product.sasiaPakete ? String(product.sasiaPakete) : '',
     })
     setBarcodeInput('')
     setBarcodeError('')
@@ -183,6 +186,8 @@ export default function ProduktetPage() {
           cmimiShitjes: Number(form.cmimiShitjes),
           njesia: form.njesia,
           furnitorId: form.furnitorId ? Number(form.furnitorId) : null,
+          // Weighed units have no box: the server clears it for them anyway.
+          sasiaPakete: hasBoxSize(form.njesia) && form.sasiaPakete.trim() !== '' ? form.sasiaPakete.trim() : null,
         }),
       })
       if (!res.ok) {
@@ -548,6 +553,24 @@ export default function ProduktetPage() {
             <p className="sm:col-span-2 text-xs text-slate-500">
               Stoku nuk ndiqet për produktet me njësi {form.njesia}.
             </p>
+          )}
+          {hasBoxSize(form.njesia) && (
+            <div>
+              <label className="label">
+                Copë në kuti/pako <span className="ml-1 text-xs text-slate-400">(opsionale)</span>
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={form.sasiaPakete}
+                onChange={(e) => setForm({ ...form, sasiaPakete: e.target.value })}
+                className="input"
+                placeholder="p.sh. 24"
+                min="1"
+                step="1"
+              />
+              <p className="text-xs text-slate-400 mt-1">Lista e blerjeve e shton një kuti me një herë.</p>
+            </div>
           )}
           <div className="sm:col-span-2">
             <label className="label">Furnitori</label>
