@@ -21,7 +21,7 @@ import {
   type PlannedSupply,
   type ShoppingListLine,
 } from '@/lib/shopping-list'
-import { formatCurrency } from '@/lib/utils'
+import { formatAmount, formatCurrency } from '@/lib/utils'
 import { hasBoxSize, isWeightedUnit, MAX_BOX_SIZE } from '@/lib/validation'
 import { rowDelayStyle } from '@/lib/animation'
 import {
@@ -40,6 +40,13 @@ import {
   RiTimeLine,
   RiTruckLine,
 } from 'react-icons/ri'
+
+/**
+ * A secondary button in the bottom action row: the label stays on one line;
+ * tighter padding on a phone so two fit side by side in the grid.
+ */
+const ACTION_BTN =
+  'btn-secondary px-2.5 sm:px-4 flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap'
 
 /** Quantity and price edits are saved after this pause in typing. */
 const SAVE_PAUSE_MS = 500
@@ -872,8 +879,8 @@ export default function ShoppingListTab() {
             aria-label={`Çmimi i blerjes: ${line.emri}`}
             title="Çmimi i blerjes — vetëm për këtë listë, produkti nuk ndryshon"
           />
-          <span className="ml-auto sm:ml-0 sm:w-24 text-right text-sm font-semibold text-slate-800 tabular-nums">
-            {total > 0 ? formatCurrency(total) : <span className="text-slate-300">—</span>}
+          <span className="ml-auto sm:ml-0 sm:w-24 text-right text-sm font-semibold text-slate-800 tabular-nums whitespace-nowrap">
+            {total > 0 ? formatAmount(total) : <span className="text-slate-300">—</span>}
           </span>
         </div>
       </div>
@@ -1184,63 +1191,85 @@ export default function ShoppingListTab() {
 
       {/* Actions */}
       {lines.length > 0 && (
-        <div className="mt-4 flex flex-col sm:flex-row sm:items-start gap-3">
-          <button
-            type="button"
-            onClick={() => fetchList(true)}
-            className="btn-secondary flex items-center justify-center gap-2"
-          >
-            <RiRefreshLine />
-            Rifresko
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmClear(true)}
-            className="btn-secondary flex items-center justify-center gap-2 text-red-600"
-          >
-            <RiDeleteBin6Line />
-            Pastro listën
-          </button>
-          <button
-            type="button"
-            onClick={() => void makePdf('download')}
-            disabled={pdfBusy !== null}
-            className="btn-secondary flex items-center justify-center gap-2"
-            title={view === 'grouped' ? 'PDF i ndarë sipas furnitorit' : 'PDF i listës'}
-          >
-            {pdfBusy === 'download' ? <RiLoader4Line className="animate-spin" /> : <RiFilePdf2Line />}
-            Shkarko PDF
-          </button>
-          <button
-            type="button"
-            onClick={() => void makePdf('share')}
-            disabled={pdfBusy !== null}
-            className="btn-secondary flex items-center justify-center gap-2"
-            title="WhatsApp, Viber, email... ose ruaje"
-          >
-            {pdfBusy === 'share' ? <RiLoader4Line className="animate-spin" /> : <RiShareForwardLine />}
-            Dërgo në telefon
-          </button>
-          <div className="sm:ml-auto flex flex-col sm:items-end gap-1">
-            <div className="flex flex-col-reverse sm:flex-row gap-2">
+        // Phone: a 2-column grid of single buttons (the group wrappers are
+        // `contents`), "Krijo furnizimin" full width last. From sm up: three
+        // groups — list, output/view, supply on the right — that wrap as whole
+        // groups; a label never breaks (whitespace-nowrap).
+        <div className="mt-4">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2">
+            <div className="contents sm:flex sm:gap-2">
+              <button
+                type="button"
+                onClick={() => fetchList(true)}
+                className={ACTION_BTN}
+              >
+                <RiRefreshLine className="flex-shrink-0" />
+                Rifresko
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClear(true)}
+                className={`${ACTION_BTN} text-red-600`}
+              >
+                <RiDeleteBin6Line className="flex-shrink-0" />
+                Pastro listën
+              </button>
+            </div>
+
+            <div className="contents sm:flex sm:flex-wrap sm:gap-2">
+              <button
+                type="button"
+                onClick={() => void makePdf('download')}
+                disabled={pdfBusy !== null}
+                className={ACTION_BTN}
+                title={view === 'grouped' ? 'PDF i ndarë sipas furnitorit' : 'PDF i listës'}
+              >
+                {pdfBusy === 'download' ? (
+                  <RiLoader4Line className="animate-spin flex-shrink-0" />
+                ) : (
+                  <RiFilePdf2Line className="flex-shrink-0" />
+                )}
+                Shkarko PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => void makePdf('share')}
+                disabled={pdfBusy !== null}
+                className={ACTION_BTN}
+                title="WhatsApp, Viber, email... ose ruaje"
+              >
+                {pdfBusy === 'share' ? (
+                  <RiLoader4Line className="animate-spin flex-shrink-0" />
+                ) : (
+                  <RiShareForwardLine className="flex-shrink-0" />
+                )}
+                Dërgo në telefon
+              </button>
               <button
                 type="button"
                 onClick={toggleView}
                 disabled={leaving}
                 aria-pressed={view === 'grouped'}
-                className="btn-secondary flex items-center justify-center gap-2"
+                className={`${ACTION_BTN} col-span-2`}
               >
-                {view === 'grouped' ? <RiListUnordered /> : <RiLayoutGridLine />}
+                {view === 'grouped' ? (
+                  <RiListUnordered className="flex-shrink-0" />
+                ) : (
+                  <RiLayoutGridLine className="flex-shrink-0" />
+                )}
                 {view === 'grouped' ? 'Shfaq listën' : 'Ndaj sipas furnitorit'}
               </button>
+            </div>
+
+            <div className="col-span-2 sm:ml-auto">
               {view === 'grouped' ? (
                 <button
                   type="button"
                   onClick={() => openBatch(groups, false)}
                   disabled={batch !== null}
-                  className="btn-primary flex items-center justify-center gap-2"
+                  className="btn-primary w-full sm:w-auto flex items-center justify-center gap-2 whitespace-nowrap"
                 >
-                  <RiTruckLine />
+                  <RiTruckLine className="flex-shrink-0" />
                   Krijo të gjitha furnizimet ({boughtLines.length})
                 </button>
               ) : (
@@ -1248,23 +1277,27 @@ export default function ShoppingListTab() {
                   type="button"
                   onClick={() => void openSupply()}
                   disabled={opening}
-                  className="btn-primary flex items-center justify-center gap-2"
+                  className="btn-primary w-full sm:w-auto flex items-center justify-center gap-2 whitespace-nowrap"
                 >
-                  {opening ? <RiLoader4Line className="animate-spin" /> : <RiTruckLine />}
+                  {opening ? (
+                    <RiLoader4Line className="animate-spin flex-shrink-0" />
+                  ) : (
+                    <RiTruckLine className="flex-shrink-0" />
+                  )}
                   Krijo furnizimin ({boughtLines.length})
                 </button>
               )}
             </div>
-            <p className="text-xs text-slate-500">
-              {boughtLines.length === 0
-                ? 'Merr vetëm produktet e shënuara me ✓'
-                : 'Vetëm produktet e shënuara me ✓'}
-              {boughtFree.length > 0 &&
-                ` · ${boughtFree.length} ${boughtFree.length === 1 ? 'rresht' : 'rreshta'} jo në katalog nuk shkon${
-                  boughtFree.length === 1 ? '' : 'jnë'
-                } në furnizim`}
-            </p>
           </div>
+          <p className="mt-2 text-xs text-slate-500 sm:text-right">
+            {boughtLines.length === 0
+              ? 'Merr vetëm produktet e shënuara me ✓'
+              : 'Vetëm produktet e shënuara me ✓'}
+            {boughtFree.length > 0 &&
+              ` · ${boughtFree.length} ${boughtFree.length === 1 ? 'rresht' : 'rreshta'} jo në katalog nuk shkon${
+                boughtFree.length === 1 ? '' : 'jnë'
+              } në furnizim`}
+          </p>
         </div>
       )}
 
