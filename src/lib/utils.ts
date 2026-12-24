@@ -4,6 +4,15 @@ export function formatCurrency(amount: number): string {
   return `${amount.toFixed(0)} L`
 }
 
+/**
+ * A saved number with all its decimals (21.875, not 22). Only floating-point
+ * noise from the 13th digit on is dropped: 0.1 × 3 is stored as
+ * 0.30000000000000004 and shows as 0.3.
+ */
+export function exact(n: number): string {
+  return String(Number(n.toPrecision(12)))
+}
+
 export function formatDate(date: string | Date): string {
   const d = new Date(date)
   return d.toLocaleDateString('sq-AL', {

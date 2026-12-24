@@ -5,7 +5,7 @@ import toast from 'react-hot-toast'
 import { RiBox3Line, RiCloseLine } from 'react-icons/ri'
 import ErrorState from '@/components/ui/ErrorState'
 import TableSkeleton from '@/components/ui/TableSkeleton'
-import { cn, formatDate } from '@/lib/utils'
+import { cn, exact, formatDate } from '@/lib/utils'
 
 interface FoundSupply {
   id: number
@@ -27,15 +27,6 @@ interface FoundSupply {
 interface Page {
   supplies: FoundSupply[]
   nextCursor: number | null
-}
-
-/**
- * A saved number with all its decimals (21.875, not 22). Only floating-point
- * noise from the 13th digit on is dropped: 0.1 × 3 is stored as
- * 0.30000000000000004 and shows as 0.3.
- */
-function exact(n: number): string {
-  return String(Number(n.toPrecision(12)))
 }
 
 interface Props {

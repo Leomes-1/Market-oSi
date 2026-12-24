@@ -9,7 +9,7 @@ import AccessDenied from '@/components/AccessDenied'
 import toast from 'react-hot-toast'
 import Modal from '@/components/ui/Modal'
 import PageHeader from '@/components/ui/PageHeader'
-import { cn, formatCurrency, formatDate, formatDateTime, toArray } from '@/lib/utils'
+import { cn, exact, formatCurrency, formatDate, formatDateTime, toArray } from '@/lib/utils'
 import { rowDelayStyle } from '@/lib/animation'
 import TableSkeleton from '@/components/ui/TableSkeleton'
 import ErrorState from '@/components/ui/ErrorState'
@@ -495,7 +495,7 @@ export default function FurnizimePage() {
               )}
             </div>
 
-            <div className="border border-slate-200 rounded-xl overflow-hidden mb-4">
+            <div className="border border-slate-200 rounded-xl overflow-x-auto mb-4">
               <table className="w-full">
                 <thead className="bg-slate-50">
                   <tr>
@@ -523,8 +523,8 @@ export default function FurnizimePage() {
                           : item.sasia}
                       </td>
                       <td className="table-td text-center text-slate-400">{item.njesia}</td>
-                      <td className="table-td text-right">{formatCurrency(item.cmimiBlerjes)}</td>
-                      <td className="table-td text-right font-semibold">
+                      <td className="table-td text-right whitespace-nowrap">{exact(item.cmimiBlerjes)} L</td>
+                      <td className="table-td text-right font-semibold whitespace-nowrap">
                         {formatCurrency(item.totali)}
                       </td>
                     </tr>
