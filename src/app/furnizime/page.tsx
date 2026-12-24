@@ -525,7 +525,7 @@ export default function FurnizimePage() {
                       <td className="table-td text-center text-slate-400">{item.njesia}</td>
                       <td className="table-td text-right whitespace-nowrap">{exact(item.cmimiBlerjes)} L</td>
                       <td className="table-td text-right font-semibold whitespace-nowrap">
-                        {formatCurrency(item.totali)}
+                        {exact(item.totali)} L
                       </td>
                     </tr>
                   ))}
@@ -537,7 +537,7 @@ export default function FurnizimePage() {
               <div className="flex justify-between text-sm">
                 <span className="text-slate-500">Totali i Furnizimit</span>
                 <span className="font-bold text-slate-900 text-base">
-                  {formatCurrency(selectedSupply.totali)}
+                  {exact(selectedSupply.totali)} L
                 </span>
               </div>
               <div className="flex justify-between text-xs text-slate-400 mt-1">
