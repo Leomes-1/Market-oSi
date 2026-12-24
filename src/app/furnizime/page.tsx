@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useRole } from '@/contexts/RoleContext'
@@ -8,10 +9,13 @@ import AccessDenied from '@/components/AccessDenied'
 import toast from 'react-hot-toast'
 import Modal from '@/components/ui/Modal'
 import PageHeader from '@/components/ui/PageHeader'
-import { formatCurrency, formatDate, formatDateTime, toArray } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, formatDateTime, toArray } from '@/lib/utils'
 import { rowDelayStyle } from '@/lib/animation'
 import TableSkeleton from '@/components/ui/TableSkeleton'
 import ErrorState from '@/components/ui/ErrorState'
+import SupplySearchField from '@/components/furnizime/SupplySearchField'
+import SupplySearchResults from '@/components/furnizime/SupplySearchResults'
+import type { CatalogProduct } from '@/lib/catalog'
 import {
   RiBox3Line,
   RiAddLine,
@@ -57,6 +61,12 @@ const PERIUDHAT = [
   { value: 'sot', label: 'Sot' },
 ]
 
+/** A positive whole number from the address, or null. */
+function idParam(raw: string | null): number | null {
+  const n = Number(raw)
+  return Number.isInteger(n) && n > 0 ? n : null
+}
+
 export default function FurnizimePage() {
   const { role } = useRole()
   const [supplies, setSupplies] = useState<Supply[]>([])
@@ -76,11 +86,77 @@ export default function FurnizimePage() {
   const [editNrFatures, setEditNrFatures] = useState('')
   const [savingInvoice, setSavingInvoice] = useState(false)
 
-  const openDetails = (supply: Supply) => {
+  const openDetails = useCallback((supply: Supply) => {
     setSelectedSupply(supply)
     setEditMeTvsh(supply.meTvsh ?? false)
     setEditNrFatures(supply.nrFatures ?? '')
+  }, [])
+
+  // ── Search by product ──────────────────────────────────────────────────
+  // The product (?produkt=) and the supply opened from its results (&fatura=)
+  // live in the address, so the browser's Back closes the supply and keeps
+  // the search.
+  const searchParams = useSearchParams()
+  const searchedId = idParam(searchParams.get('produkt'))
+  const openedId = searchedId === null ? null : idParam(searchParams.get('fatura'))
+  const [picked, setPicked] = useState<CatalogProduct | null>(null)
+  const [savedNumbers, setSavedNumbers] = useState<Record<number, string | null>>({})
+  // Whether this page added the &fatura= history entry, so closing can go back.
+  const pushedDetails = useRef(false)
+
+  const searchProduct = useCallback((p: CatalogProduct) => {
+    setPicked(p)
+    setSavedNumbers({})
+    const shown = new URLSearchParams(window.location.search).get('produkt')
+    if (shown !== String(p.id)) window.history.pushState(null, '', `/furnizime?produkt=${p.id}`)
+  }, [])
+
+  const openFound = (supplyId: number) => {
+    if (openedId !== null) return
+    pushedDetails.current = true
+    window.history.pushState(null, '', `/furnizime?produkt=${searchedId}&fatura=${supplyId}`)
   }
+
+  const closeDetails = () => {
+    if (!selectedSupply) return
+    setSelectedSupply(null)
+    if (openedId === null) return
+    if (pushedDetails.current) window.history.back()
+    else window.history.replaceState(null, '', `/furnizime?produkt=${searchedId}`)
+  }
+
+  useEffect(() => {
+    if (openedId === null) {
+      pushedDetails.current = false
+      return
+    }
+    let current = true
+    fetch(`/api/supplies/${openedId}`)
+      .then(async (res) => {
+        if (res.status === 401) { window.location.href = '/login'; return }
+        const body = await res.json().catch(() => ({}))
+        if (!current) return
+        if (!res.ok) throw new Error(body.error)
+        openDetails(body as Supply)
+      })
+      .catch((e: Error) => {
+        if (!current) return
+        // fetch itself failing is a TypeError with the browser's own English text.
+        toast.error(e instanceof TypeError || !e.message ? 'Gabim gjatë ngarkimit' : e.message)
+        window.history.replaceState(null, '', `/furnizime?produkt=${searchedId}`)
+      })
+    return () => {
+      current = false
+      setSelectedSupply(null)
+    }
+  }, [openedId, searchedId, openDetails])
+
+  // Brings the searched product's line into view when the details open.
+  const showLine = useCallback((el: HTMLTableRowElement | null) => {
+    el?.scrollIntoView({ block: 'center' })
+  }, [])
+  const firstFoundLine =
+    openedId === null ? undefined : selectedSupply?.items.find((i) => i.productId === searchedId)?.id
 
   const saveInvoice = async () => {
     if (!selectedSupply) return
@@ -100,6 +176,7 @@ export default function FurnizimePage() {
       const patch = { meTvsh: body.meTvsh as boolean, nrFatures: body.nrFatures as string | null }
       setSupplies((prev) => prev.map((s) => (s.id === selectedSupply.id ? { ...s, ...patch } : s)))
       setSelectedSupply((prev) => (prev ? { ...prev, ...patch } : prev))
+      setSavedNumbers((prev) => ({ ...prev, [selectedSupply.id]: patch.nrFatures }))
     } catch {
       toast.error('Ruajtja dështoi')
     } finally {
@@ -142,12 +219,13 @@ export default function FurnizimePage() {
     }
   }, [])
 
-
+  // Opened straight on a search, the full list waits until it is needed.
+  const listStarted = useRef(false)
   useEffect(() => {
+    if (searchedId !== null || listStarted.current) return
+    listStarted.current = true
     fetchSupplies()
-  }, [fetchSupplies])
-
-
+  }, [fetchSupplies, searchedId])
 
   const handleDelete = async () => {
     if (!supplyToDelete) return
@@ -203,7 +281,11 @@ export default function FurnizimePage() {
     <div className="p-4 sm:p-6 lg:p-8">
       <PageHeader
         title="Furnizime"
-        subtitle={`${filteredSupplies.length} furnizime · Historia e Stokut`}
+        subtitle={
+          searchedId !== null
+            ? 'Kërkim sipas produktit'
+            : `${filteredSupplies.length} furnizime · Historia e Stokut`
+        }
         action={
           <Link href="/furnizime/i-ri" className="btn-primary flex items-center gap-2">
             <RiAddLine className="text-base" />
@@ -212,6 +294,20 @@ export default function FurnizimePage() {
         }
       />
 
+      <SupplySearchField onSelect={searchProduct} />
+
+      {searchedId !== null ? (
+        <SupplySearchResults
+          productId={searchedId}
+          productName={picked?.id === searchedId ? picked.emri : null}
+          isAdmin={role === 'admin'}
+          openingId={selectedSupply ? null : openedId}
+          savedNumbers={savedNumbers}
+          onOpen={openFound}
+          onClear={() => window.history.pushState(null, '', '/furnizime')}
+        />
+      ) : (
+      <>
       {/* Period Filter */}
       <div className="flex flex-wrap gap-2 mb-6">
         {PERIUDHAT.map((p) => (
@@ -359,11 +455,13 @@ export default function FurnizimePage() {
           </div>
         )}
       </div>
+      </>
+      )}
 
       {/* ── Supply Detail Modal ── */}
       <Modal
         isOpen={!!selectedSupply}
-        onClose={() => setSelectedSupply(null)}
+        onClose={closeDetails}
         title={`Detajet e Furnizimit #${selectedSupply?.id}`}
         size="lg"
       >
@@ -410,7 +508,14 @@ export default function FurnizimePage() {
                 </thead>
                 <tbody>
                   {selectedSupply.items.map((item) => (
-                    <tr key={item.id} className="border-t border-slate-100">
+                    <tr
+                      key={item.id}
+                      ref={item.id === firstFoundLine ? showLine : undefined}
+                      className={cn(
+                        'border-t border-slate-100',
+                        openedId !== null && item.productId === searchedId && 'bg-amber-100'
+                      )}
+                    >
                       <td className="table-td font-medium">{item.emriProduktit}</td>
                       <td className="table-td text-center">
                         {isWeighted(item.njesia)
@@ -479,7 +584,7 @@ export default function FurnizimePage() {
               </div>
             )}
 
-            <button onClick={() => setSelectedSupply(null)} className="btn-secondary w-full">
+            <button onClick={closeDetails} className="btn-secondary w-full">
               Mbyll
             </button>
           </div>
