@@ -1,11 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
+import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { requireRole } from '@/lib/auth-helpers'
 import { ApiFailure, badRequest, handleApiError, notFound, parseId, success } from '@/lib/api'
 import { mergeByProductId, tracksStock, validateQuantity } from '@/lib/validation'
-import { returnStock, takeAndLock } from '@/lib/pricing'
+import { returnStock, takeAndLock, takeUpTo } from '@/lib/pricing'
 import { scheduleSnapshot } from '@/lib/backups/snapshot'
 import { stripProfitFromSale } from '@/lib/sale-visibility'
+
+/** Takes what there is if no more than `allowed` units are missing; else null. */
+async function takeShort(tx: Prisma.TransactionClient, productId: number, sasia: number, allowed: number) {
+  const taken = await takeUpTo(tx, productId, sasia)
+  // Too short: the caller throws, which rolls this take back with the rest.
+  return taken && (taken.mungon ?? 0) <= allowed + 1e-9 ? taken : null
+}
 
 export async function PUT(
   req: NextRequest,
@@ -56,17 +64,24 @@ export async function PUT(
       const originalPrices = new Map(
         existingSale.items.map((item) => [
           item.productId,
-          { cmimiBlerjes: item.cmimiBlerjes, cmimiShitjes: item.cmimiShitjes },
+          {
+            cmimiBlerjes: item.cmimiBlerjes,
+            cmimiShitjes: item.cmimiShitjes,
+            sasiaMungon: item.sasiaMungon,
+            cmimiServer: item.cmimiServer,
+            kontrolluarMe: item.kontrolluarMe,
+          },
         ])
       )
 
       // Put the original quantities back before re-applying the new ones, so
       // availability is measured against stock as it was before this invoice.
       // Untracked (kg) products have no stock to put back. Units that came
-      // from invoiced stock go back there.
+      // from invoiced stock go back there, and units an offline sale sold
+      // without them being in stock (sasiaMungon) don't come back at all.
       for (const original of existingSale.items) {
         if (!tracksStock(original.product.njesia)) continue
-        await returnStock(tx, original.productId, original.sasia, original.sasiaFaturuar)
+        await returnStock(tx, original.productId, original.sasia - original.sasiaMungon, original.sasiaFaturuar)
       }
 
       const products = await tx.product.findMany({
@@ -84,6 +99,9 @@ export async function PUT(
         cmimiShitjes: number
         fitimi: number
         sasiaFaturuar: number
+        sasiaMungon: number
+        cmimiServer: number | null
+        kontrolluarMe: Date | null
       }> = []
       const untracked = new Set<number>()
 
@@ -118,6 +136,9 @@ export async function PUT(
           cmimiShitjes,
           fitimi: lineFitimi,
           sasiaFaturuar: 0,
+          sasiaMungon: 0,
+          cmimiServer: historical?.cmimiServer ?? null,
+          kontrolluarMe: historical?.kontrolluarMe ?? null,
         })
       }
 
@@ -128,8 +149,16 @@ export async function PUT(
       // an edit does not move the pending-price counter, as before.
       for (const item of itemData) {
         if (untracked.has(item.productId)) continue
-        const taken = await takeAndLock(tx, item.productId, item.sasia, true)
-        if (taken) item.sasiaFaturuar = taken.ngaFaturuar
+        // A line that was short when it synced may stay short by as much, or
+        // no such sale could ever be edited.
+        const allowed = originalPrices.get(item.productId)?.sasiaMungon ?? 0
+        const taken =
+          (await takeAndLock(tx, item.productId, item.sasia, true)) ??
+          (allowed > 0 ? await takeShort(tx, item.productId, item.sasia, allowed) : null)
+        if (taken) {
+          item.sasiaFaturuar = taken.ngaFaturuar
+          item.sasiaMungon = taken.mungon ?? 0
+        }
         else {
           const current = await tx.product.findUnique({ where: { id: item.productId } })
           throw new ApiFailure(
@@ -184,7 +213,7 @@ export async function DELETE(
     await prisma.$transaction(async (tx) => {
       for (const item of sale.items) {
         if (!tracksStock(item.product.njesia)) continue
-        await returnStock(tx, item.productId, item.sasia, item.sasiaFaturuar)
+        await returnStock(tx, item.productId, item.sasia - item.sasiaMungon, item.sasiaFaturuar)
       }
       await tx.sale.delete({ where: { id: saleId } })
     })

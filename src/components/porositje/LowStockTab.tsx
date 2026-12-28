@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { requireOnline } from '@/lib/offline/connection'
 import toast from 'react-hot-toast'
 import SearchInput from '@/components/ui/SearchInput'
 import SupplyLineTable, { type SupplyLine } from '@/components/ui/SupplyLineTable'
@@ -169,6 +170,7 @@ export default function LowStockTab() {
    * supplier. Each group is now its own supply under its own supplier.
    */
   async function createSupplies(target: SupplierGroup[], key: string) {
+    if (!requireOnline('Furnizimi')) return
     const payloads = target
       .map((g) => ({ group: g, items: groupItems(g) }))
       .filter((x) => x.items.length > 0)

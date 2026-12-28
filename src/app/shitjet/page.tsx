@@ -6,7 +6,10 @@ import AccessDenied from '@/components/AccessDenied'
 import toast from 'react-hot-toast'
 import Modal from '@/components/ui/Modal'
 import { formatCurrency, formatDateTime } from '@/lib/utils'
-import { lookupBarcode, patchCatalog, upsertCatalog, useCatalog, type CatalogProduct } from '@/lib/catalog'
+import { deviceNow, lookupBarcode, upsertCatalog, useCatalog, type CatalogProduct } from '@/lib/catalog'
+import { isOffline, requireOnline, useOffline } from '@/lib/offline/connection'
+import type { OfflineLine } from '@/lib/offline/db'
+import { submitSale } from '@/lib/offline/queue'
 import { pendingLabel } from '@/lib/pricing'
 import { findProducts, searchIndex } from '@/lib/product-search'
 import { tracksStock, weightForAmount } from '@/lib/validation'
@@ -53,27 +56,17 @@ function lineTotal(item: CartItem) {
   return item.product.cmimiShitjes * item.sasia
 }
 
+/** What the receipt shows. */
 interface CompletedSale {
-  id: number
+  /** Null for a sale saved offline: the server numbers it when it syncs. */
+  id: number | null
   totali: number
-  fitimi: number
   createdAt: string
   items: Array<{
     emriProduktit: string
     sasia: number
     cmimiShitjes: number
-    fitimi: number
-    /** The product as it stands after this sale. */
-    product: {
-      id: number
-      njesia: string
-      sasia: number
-      cmimiShitjes: number
-      cmimiShitjesRi: number | null
-      sasiaVjeter: number | null
-      cmimiBlerjes?: number
-      cmimiBlerjesRi?: number | null
-    } | null
+    product: { njesia: string } | null
   }>
 }
 
@@ -303,7 +296,8 @@ const ProductGrid = memo(function ProductGrid({ sections, cart, onAdd, onRemove,
 })
 
 export default function ShitjetPage() {
-  const { role } = useRole()
+  const { role, user } = useRole()
+  const offline = useOffline()
   const desktopSidebar = useDesktopSidebar()
   const {
     products,
@@ -316,6 +310,7 @@ export default function ShitjetPage() {
   const [groupFor, setGroupFor] = useState<Product | null>(null)
   const [cart, setCart] = useState<CartItem[]>([])
   const [loading, setLoading] = useState(false)
+  const submittingRef = useRef(false)
   const [receiptModal, setReceiptModal] = useState<CompletedSale | null>(null)
   const [rawValues, setRawValues] = useState<Record<number, string>>({})
   const [mobileTab, setMobileTab] = useState<'products' | 'cart'>('products')
@@ -505,7 +500,7 @@ export default function ShitjetPage() {
         }
       },
       () => {
-        triggerFlash('error', 'Gabim gjatë kërkimit të barkodit', 1500)
+        triggerFlash('error', isOffline() ? 'Barkod i panjohur (offline)' : 'Gabim gjatë kërkimit të barkodit', 1500)
         barcodeRef.current?.focus()
       }
     )
@@ -640,6 +635,7 @@ export default function ShitjetPage() {
     patch: { neArke?: boolean; grupiArke?: TileGroupKey | null },
     done: string
   ): Promise<boolean> {
+    if (!requireOnline('Ndryshimi i pllakave')) return false
     try {
       const res = await fetch(`/api/products/${product.id}/tile`, {
         method: 'PUT',
@@ -800,6 +796,8 @@ export default function ShitjetPage() {
   // cmimiBlerjes is withheld from cashier sessions by the API, so this only
   // ever resolves for admins — who are the only ones shown the figure.
   // Amount lines: profit = amount − weight × cost per kg.
+  // Offline there is no profit: the copy on the device carries no costs.
+  const showFitimi = role === 'admin' && !offline && cart.every((i) => i.product.cmimiBlerjes !== undefined)
   const fitimi = cart.reduce(
     (sum, i) => sum + lineTotal(i) - (i.product.cmimiBlerjes ?? 0) * i.sasia,
     0
@@ -816,50 +814,57 @@ export default function ShitjetPage() {
       amountRefs.current.get(missing.product.id)?.focus()
       return
     }
+    // A second tap before the button is disabled must not make a second sale.
+    if (submittingRef.current) return
+    submittingRef.current = true
     setLoading(true)
     try {
-      const res = await fetch('/api/sales', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          // Amount lines send the amount; the server works out the weight.
-          items: cart.map((i) =>
-            tracksStock(i.product.njesia)
-              ? { productId: i.product.id, sasia: i.sasia }
-              : { productId: i.product.id, shuma: i.shuma }
-          ),
-        }),
+      const shiturMe = deviceNow().toISOString()
+      const items: OfflineLine[] = cart.map((i) => ({
+        productId: i.product.id,
+        emri: i.product.emri,
+        njesia: i.product.njesia,
+        cmimi: i.product.cmimiShitjes,
+        sasia: i.sasia,
+        shuma: tracksStock(i.product.njesia) ? null : i.shuma ?? null,
+      }))
+      const outcome = await submitSale({
+        uid: crypto.randomUUID(),
+        shiturMe,
+        userId: user?.userId ?? null,
+        userEmail: user?.email ?? null,
+        totali,
+        items,
       })
-
-      if (!res.ok) {
-        const err = await res.json()
-        toast.error(err.error || 'Gabim gjatë shitjes')
+      if (outcome.kind === 'refused') {
+        toast.error(outcome.message)
         return
       }
 
-      const sale = (await res.json()) as CompletedSale
-      setReceiptModal(sale)
+      // Recorded, or safe on this device: only now may the cart go. The
+      // catalogue's stock was already lowered by submitSale.
       setCart([])
-      // The response carries every sold product as it now stands (stock,
-      // and prices if a pending change was promoted): update just those rows
-      // in the cached catalogue instead of downloading all of it again.
-      patchCatalog(
-        sale.items.flatMap((item) =>
-          item.product
-            ? [{
-                id: item.product.id,
-                sasia: item.product.sasia,
-                cmimiShitjes: item.product.cmimiShitjes,
-                cmimiShitjesRi: item.product.cmimiShitjesRi,
-                sasiaVjeter: item.product.sasiaVjeter,
-                cmimiBlerjes: item.product.cmimiBlerjes,
-                cmimiBlerjesRi: item.product.cmimiBlerjesRi,
-              }]
-            : []
-        )
-      )
-      toast.success('Shitja u regjistrua me sukses!')
+      setRawValues({})
+      if (outcome.kind === 'online') {
+        // `fshire`: an answer without a sale, deleted since the first attempt.
+        if (outcome.sale.items) setReceiptModal(outcome.sale)
+        toast.success('Shitja u regjistrua me sukses!')
+      } else {
+        setReceiptModal({
+          id: null,
+          totali,
+          createdAt: shiturMe,
+          items: items.map((i) => ({
+            emriProduktit: i.emri,
+            sasia: i.sasia,
+            cmimiShitjes: i.shuma === null ? i.cmimi : i.shuma / i.sasia,
+            product: { njesia: i.njesia },
+          })),
+        })
+        toast.success('Shitja u ruajt në pajisje. Dërgohet kur të kthehet lidhja.')
+      }
     } finally {
+      submittingRef.current = false
       setLoading(false)
     }
   }
@@ -1144,7 +1149,7 @@ export default function ShitjetPage() {
               <span>Nën-totali</span>
               <span>{formatCurrency(totali)}</span>
             </div>
-            {isAdmin && (
+            {showFitimi && (
               <div className="flex justify-between text-sm text-green-600 font-medium">
                 <span>Fitimi</span>
                 <span>{formatCurrency(fitimi)}</span>
@@ -1206,7 +1211,9 @@ export default function ShitjetPage() {
                 <h2 className="text-lg font-bold">MARKET OS</h2>
                 <p className="text-xs text-slate-500">Sistemi i Marketit</p>
                 <p className="text-xs text-slate-400 mt-1">{formatDateTime(receiptModal.createdAt)}</p>
-                <p className="text-xs text-slate-400">Fatura #{receiptModal.id}</p>
+                <p className="text-xs text-slate-400">
+                  {receiptModal.id === null ? 'Offline — pa numër fature' : `Fatura #${receiptModal.id}`}
+                </p>
               </div>
               <div className="border-t border-dashed border-slate-300 my-3" />
               <div className="space-y-1.5 mb-3">

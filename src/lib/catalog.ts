@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CatalogProduct } from './catalog-shape'
+import { fetchWithin, isOffline, markOffline } from './offline/connection'
+import { deleteKv, getKv, putKv, type OfflineSale } from './offline/db'
+import { withoutCost, withoutWaiting } from './offline/stock'
 
 export type { CatalogProduct }
 
@@ -22,6 +25,10 @@ export type { CatalogProduct }
  * (`patchCatalog`), and the copy revalidates in the background when a screen
  * using it mounts or the tab comes back, at most once a minute — so other
  * tills' sales still arrive without a full download after every sale.
+ *
+ * Offline: the server's rows are also kept on the device (without costs), and
+ * what the screens see is always those rows minus this device's sales that
+ * are still waiting to be sent (lib/offline).
  */
 
 type Listener = () => void
@@ -29,7 +36,11 @@ type Listener = () => void
 /** Stable identity so an empty catalogue doesn't invalidate memos each render. */
 const EMPTY: CatalogProduct[] = []
 
+/** The rows as the server last gave them. */
+let server: CatalogProduct[] | null = null
+/** What everyone reads: `server` minus the sales waiting on this device. */
 let cache: CatalogProduct[] | null = null
+let waiting: OfflineSale[] = []
 let inflight: Promise<CatalogProduct[]> | null = null
 let lastError = false
 let loadedAt = 0
@@ -56,6 +67,91 @@ function emit() {
   listeners.forEach((l) => l())
 }
 
+/** Replaces the server's rows and everything derived from them. */
+function setServer(rows: CatalogProduct[]) {
+  server = rows
+  cache = withoutWaiting(rows, waiting)
+  saveCopy()
+}
+
+/** The sales waiting on this device changed (lib/offline/queue). */
+export function setWaitingSales(sales: OfflineSale[]) {
+  if (sales.length === 0 && waiting.length === 0) return
+  waiting = sales
+  if (!server) return
+  cache = withoutWaiting(server, waiting)
+  emit()
+}
+
+// ── The copy on the device ─────────────────────────────────────────────────
+
+const COPY_KEY = 'catalog'
+interface CatalogCopy {
+  rows: CatalogProduct[]
+  /** When the server last confirmed it (ms). */
+  at: number
+}
+
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+/** The device clock never reads earlier than this; see `deviceNow`. */
+let copyAt = 0
+
+/** Saved shortly after a change, so a run of sales writes it once. */
+function saveCopy() {
+  if (typeof indexedDB === 'undefined' || copyTimer) return
+  copyTimer = setTimeout(() => {
+    copyTimer = null
+    if (!server) return
+    const copy: CatalogCopy = { rows: withoutCost(server), at: loadedAt || copyAt }
+    copyAt = Math.max(copyAt, loadedAt)
+    putKv(COPY_KEY, copy).catch(() => {})
+  }, 500)
+}
+
+/** Uses the device's copy while there is nothing better. */
+async function readCopy(): Promise<boolean> {
+  if (cache) return true
+  try {
+    const copy = await getKv<CatalogCopy>(COPY_KEY)
+    if (copy) copyAt = Math.max(copyAt, copy.at)
+    if (cache || !copy?.rows?.length) return cache !== null
+    server = copy.rows
+    cache = withoutWaiting(copy.rows, waiting)
+    loadedAt = 0
+    emit()
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** On logout: the next person may not be allowed to see it. */
+export async function forgetCopy() {
+  if (copyTimer) clearTimeout(copyTimer)
+  copyTimer = null
+  await deleteKv(COPY_KEY).catch(() => {})
+}
+
+/**
+ * The time for a sale made now. A PC whose clock battery is dead wakes up from
+ * a power cut in the past; the last time the server answered is then closer.
+ */
+export function deviceNow(): Date {
+  return new Date(Math.max(Date.now(), copyAt))
+}
+
+/** The POS stays open on an expired login (the bar asks for it); others leave. */
+let onExpired: () => void = () => {
+  window.location.href = '/login'
+}
+export function setLoginExpiredHandler(handler: () => void) {
+  onExpired = handler
+}
+
+/** How long a first load may take before the device's copy is shown. */
+const COPY_AFTER_MS = 2_500
+const LOAD_TIMEOUT_MS = 20_000
+
 async function load(force: boolean): Promise<CatalogProduct[]> {
   if (!force && cache) return cache
   // Collapse concurrent callers (several components mounting at once) onto a
@@ -63,11 +159,16 @@ async function load(force: boolean): Promise<CatalogProduct[]> {
   if (!force && inflight) return inflight
 
   const startedAt = patchSeq
+  const slow = cache ? null : setTimeout(() => void readCopy(), isOffline() ? 0 : COPY_AFTER_MS)
   inflight = (async () => {
     try {
-      const res = await fetch('/api/products/catalog')
+      const res = await fetchWithin(LOAD_TIMEOUT_MS, '/api/products/catalog').catch((e) => {
+        markOffline()
+        throw e
+      })
       if (res.status === 401) {
-        window.location.href = '/login'
+        onExpired()
+        await readCopy()
         return cache ?? []
       }
       if (!res.ok) throw new Error('catalog request failed')
@@ -81,18 +182,22 @@ async function load(force: boolean): Promise<CatalogProduct[]> {
         early.clear()
       }
       // Swapped in only now, complete — never replaced by a partial or empty copy.
-      cache = recentPatches
-        .filter((p) => p.seq > startedAt)
-        .reduce((rows, p) => applyPatch(rows, p.rows), next)
-      recentPatches = []
       loadedAt = Date.now()
+      setServer(
+        recentPatches
+          .filter((p) => p.seq > startedAt)
+          .reduce((rows, p) => applyPatch(rows, p.rows), next)
+      )
+      recentPatches = []
       lastError = false
-      return cache
+      return cache ?? []
     } catch {
+      await readCopy()
       lastError = true
       // Keep serving the previous copy rather than blanking the screen.
       return cache ?? []
     } finally {
+      if (slow) clearTimeout(slow)
       inflight = null
       emit()
     }
@@ -117,8 +222,8 @@ export async function refreshCatalog(): Promise<CatalogProduct[]> {
 
 /** Lets non-React code (or a page that already has fresh rows) seed the cache. */
 export function primeCatalog(products: CatalogProduct[]) {
-  cache = products
   loadedAt = Date.now()
+  setServer(products)
   emit()
 }
 
@@ -151,15 +256,15 @@ function applyPatch(rows: CatalogProduct[], patches: CatalogPatch[]): CatalogPro
  * server just returned (a completed sale), instead of refetching everything.
  */
 export function patchCatalog(rows: CatalogPatch[]) {
-  if (rows.length === 0 || !cache) return
+  if (rows.length === 0 || !server) return
   if (inflight) recentPatches.push({ seq: ++patchSeq, rows })
-  cache = applyPatch(cache, rows)
+  setServer(applyPatch(server, rows))
   emit()
 }
 
 /** Background refresh if the copy is older than STALE_MS. Never blanks it. */
-function revalidateIfStale() {
-  if (cache && !inflight && Date.now() - loadedAt > STALE_MS) void load(true)
+export function revalidateIfStale() {
+  if (cache && !inflight && !isOffline() && Date.now() - loadedAt > STALE_MS) void load(true)
 }
 
 /**
@@ -168,13 +273,13 @@ function revalidateIfStale() {
  */
 export function upsertCatalog(rows: CatalogProduct[]) {
   if (rows.length === 0) return
-  if (!cache) {
+  if (!server) {
     rows.forEach((p) => early.set(p.id, p))
     emit()
     return
   }
   const byId = new Map(rows.map((p) => [p.id, p]))
-  const next = cache.map((p) => {
+  const next = server.map((p) => {
     const row = byId.get(p.id)
     if (!row) return p
     byId.delete(p.id)
@@ -186,7 +291,7 @@ export function upsertCatalog(rows: CatalogProduct[]) {
     if (at === -1) next.push(p)
     else next.splice(at, 0, p)
   })
-  cache = next
+  setServer(next)
   emit()
 }
 
@@ -207,10 +312,11 @@ export function lookupBarcode(code: string): Promise<CatalogProduct | null> {
 
   const request = (async () => {
     try {
-      const res = await fetch(`/api/products/barcode?code=${encodeURIComponent(key)}`)
+      if (isOffline()) throw new Error('offline')
+      const res = await fetchWithin(5_000, `/api/products/barcode?code=${encodeURIComponent(key)}`)
       if (res.status === 401) {
-        window.location.href = '/login'
-        return null
+        onExpired()
+        throw new Error('login expired')
       }
       if (res.status === 404) return null
       if (!res.ok) throw new Error('barcode lookup failed')

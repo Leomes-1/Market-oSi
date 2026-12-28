@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import toast from 'react-hot-toast'
+import { requireOnline } from '@/lib/offline/connection'
 import { useRole } from '@/contexts/RoleContext'
 import AccessDenied from '@/components/AccessDenied'
 import SearchInput from '@/components/ui/SearchInput'
@@ -315,6 +316,7 @@ export default function SupplyForm() {
   }, [products, supplierProducts, productSearch])
 
   async function save() {
+    if (!requireOnline('Furnizimi')) return
     if (entered.length === 0) {
       toast.error('Shto sasi për të paktën një produkt')
       return

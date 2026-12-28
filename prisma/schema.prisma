@@ -175,8 +175,28 @@ model Sale {
   totali      Float
   fitimi      Float
   shenime     String?
+  /// When it was sold. For an offline sale: the device's time, not the sync's.
   createdAt   DateTime   @default(now())
+  /// When a sale saved offline on a device was synced; null = sold online.
+  /// This and the user columns: migration 12_shitje_offline; older rows and
+  /// snapshots have null.
+  sinkronizuarMe DateTime?
+  /// Who made the sale, also when somebody else was logged in at the sync.
+  userId      String?
+  userEmail   String?
   items       SaleItem[]
+  uid         SaleUid?
+}
+
+/// The unique id a device gives each sale, online or offline (migration
+/// 12_shitje_offline). The primary key is what stops one sale being saved
+/// twice. The row outlives the sale (saleId becomes null on delete), so a
+/// late resend can't bring a deleted sale back. Old snapshots restore empty.
+model SaleUid {
+  uid       String   @id @db.Uuid
+  saleId    Int?     @unique
+  sale      Sale?    @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
 }
 
 model SaleItem {
@@ -191,6 +211,16 @@ model SaleItem {
   /// Units of this line taken from invoiced stock (Product.sasiaFaturuar);
   /// returned there when the sale is deleted or edited.
   sasiaFaturuar   Float   @default(0)
+  /// Units that were not in stock when an offline sale was synced (stock went
+  /// to 0). Only sasia − sasiaMungon ever left the stock, so only that goes
+  /// back on delete/edit. CHECK >= 0. Migration 12_shitje_offline.
+  sasiaMungon     Float   @default(0)
+  /// The server's unit price at the sync, set only when it differs from the
+  /// price charged (cmimiShitjes).
+  cmimiServer     Float?
+  /// Ticked off in "Për kontroll", which lists lines with sasiaMungon > 0 or
+  /// cmimiServer set (partial index "SaleItem_per_kontroll", invisible here).
+  kontrolluarMe   DateTime?
   sale            Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
   product         Product @relation(fields: [productId], references: [id])
 

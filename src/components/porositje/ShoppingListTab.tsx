@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { requireOnline } from '@/lib/offline/connection'
 import toast from 'react-hot-toast'
 import BarcodeField, { type BarcodeFieldHandle } from '@/components/pos/BarcodeField'
 import Modal from '@/components/ui/Modal'
@@ -609,7 +610,7 @@ export default function ShoppingListTab() {
    * is sold). The new sale price is sent only when one was typed.
    */
   async function runBatch() {
-    if (!batch || batch.phase !== 'confirm') return
+    if (!batch || batch.phase !== 'confirm' || !requireOnline('Furnizimi')) return
     const plan = batch.supplies
     const { invoice, prices } = batch
     setBatch((b) => b && { ...b, phase: 'running' })

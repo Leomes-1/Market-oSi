@@ -134,6 +134,14 @@ const ADDED_COLUMNS: Array<{
   { table: 'Supply', column: 'ndryshuarMe', type: 'timestamp', value: () => null },
   // 11_sasia_pakete — before it no product had a box size.
   { table: 'Product', column: 'sasiaPakete', type: 'int4', value: () => null },
+  // 12_shitje_offline — before it every sale was online, without a recorded
+  // seller, and took all its units from stock.
+  { table: 'Sale', column: 'sinkronizuarMe', type: 'timestamp', value: () => null },
+  { table: 'Sale', column: 'userId', type: 'text', value: () => null },
+  { table: 'Sale', column: 'userEmail', type: 'text', value: () => null },
+  { table: 'SaleItem', column: 'sasiaMungon', type: 'float8', value: () => 0 },
+  { table: 'SaleItem', column: 'cmimiServer', type: 'float8', value: () => null },
+  { table: 'SaleItem', column: 'kontrolluarMe', type: 'timestamp', value: () => null },
 ]
 
 /**
@@ -150,6 +158,9 @@ const ADDED_TABLES: string[] = [
   // only on a count, so both empty together is a correct state.
   'InventoryCount',
   'InventoryCountLine',
+  // 12_shitje_offline — before it sales had no unique id. Nothing depends on
+  // these rows; they only stop a device's sale from being saved twice.
+  'SaleUid',
 ]
 
 /**

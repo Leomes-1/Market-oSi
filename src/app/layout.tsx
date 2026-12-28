@@ -3,7 +3,7 @@ import './globals.css'
 import ClientLayout from '@/components/layout/ClientLayout'
 import { Toaster } from 'react-hot-toast'
 import MetaMaskErrorFilter from '@/components/MetaMaskErrorFilter'
-import { getSessionRole } from '@/lib/session'
+import { getSessionUser } from '@/lib/session'
 import { Role } from '@/lib/roles'
 
 export const metadata: Metadata = {
@@ -25,12 +25,15 @@ export default async function RootLayout({
   // Deduplicated per request: any other server component in this render that
   // needs the session reuses this result instead of re-querying. Returns null
   // if the database is unreachable; middleware still protects the routes.
-  const role: Role | null = await getSessionRole()
+  const session = await getSessionUser()
+  const role: Role | null = session?.role ?? null
+  const user = session ? { userId: session.userId, email: session.email } : null
 
   return (
     <html lang="sq">
-      <body>
-        <ClientLayout role={role}>
+      {/* data-user lets the service worker check whose POS page it is saving. */}
+      <body data-user={user ? `${user.userId}:${role}` : ''}>
+        <ClientLayout role={role} user={user}>
           {children}
         </ClientLayout>
         <MetaMaskErrorFilter />

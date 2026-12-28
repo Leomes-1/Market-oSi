@@ -145,6 +145,8 @@ export async function lockProduct(tx: Tx, productId: number) {
 export interface TakenProduct extends PricedProduct {
   /** Units of this take that came out of invoiced stock (sasiaFaturuar). */
   ngaFaturuar: number
+  /** Units that were not there to take; only `takeUpTo` can have any. */
+  mungon?: number
 }
 
 /**
@@ -205,6 +207,34 @@ export async function takeAndLock(
          WHERE id = ${productId}
            FOR UPDATE
       `
+  return rows[0] ?? null
+}
+
+/**
+ * `takeAndLock` for a sale that already happened (synced from an offline
+ * device): takes what there is and never refuses. Stock stops at 0 and
+ * `mungon` says how many units were missing. Both counters move in one
+ * statement, so `0 <= sasiaFaturuar <= sasia` holds as it does there.
+ */
+export async function takeUpTo(tx: Tx, productId: number, sasia: number): Promise<TakenProduct | null> {
+  const rows = await tx.$queryRaw<TakenProduct[]>`
+    WITH old AS (
+      SELECT id, sasia AS stoku, "sasiaFaturuar" AS faturuar
+        FROM "Product"
+       WHERE id = ${productId}
+         FOR UPDATE
+    )
+    UPDATE "Product" p
+       SET sasia = GREATEST(0, p.sasia - ${sasia}::double precision),
+           "sasiaFaturuar" = GREATEST(0, p."sasiaFaturuar" - ${sasia}::double precision),
+           "updatedAt" = (${new Date().toISOString()}::timestamptz AT TIME ZONE 'UTC')
+      FROM old
+     WHERE p.id = old.id
+ RETURNING p.id, p.sasia, p."cmimiBlerjes", p."cmimiShitjes",
+           p."cmimiBlerjesRi", p."cmimiShitjesRi", p."sasiaVjeter",
+           LEAST(old.faturuar, ${sasia}::double precision) AS "ngaFaturuar",
+           GREATEST(0, ${sasia}::double precision - old.stoku) AS "mungon"
+  `
   return rows[0] ?? null
 }
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
 import BarcodeField, { type BarcodeFieldHandle } from '@/components/pos/BarcodeField'
+import { requireOnline } from '@/lib/offline/connection'
 import Modal from '@/components/ui/Modal'
 import { lookupBarcode, useCatalog, type CatalogProduct } from '@/lib/catalog'
 import { findProducts, searchIndex } from '@/lib/product-search'
@@ -330,6 +331,7 @@ export default function SupplyEditForm({ supply }: { supply: SupplyToEdit }) {
   }
 
   async function save() {
+    if (!requireOnline('Editimi i furnizimit')) return
     if (form.lines.length === 0) {
       toast.error('Furnizimi duhet të ketë të paktën një produkt. Për ta hequr të gjithë, fshije furnizimin.')
       return

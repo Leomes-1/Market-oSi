@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
+import { requireOnline, useOffline } from '@/lib/offline/connection'
 import { useRole } from '@/contexts/RoleContext'
 import AccessDenied from '@/components/AccessDenied'
 import PageHeader from '@/components/ui/PageHeader'
@@ -81,6 +82,7 @@ function qtyStep(njesia: string) {
  */
 export default function PerdorimVetjakPage() {
   const { role } = useRole()
+  const offline = useOffline()
   const { products, findByBarcode, search, refresh: refreshCatalog } = useCatalog()
 
   const [entries, setEntries] = useState<Entry[]>([])
@@ -236,6 +238,7 @@ export default function PerdorimVetjakPage() {
   )
 
   async function save() {
+    if (!requireOnline('Përdorimi vetjak')) return
     const valid = lines.filter((l) => l.sasia > 0)
     if (valid.length === 0) {
       toast.error('Shto të paktën një produkt')
@@ -271,7 +274,7 @@ export default function PerdorimVetjakPage() {
   }
 
   async function remove() {
-    if (!toDelete) return
+    if (!toDelete || !requireOnline('Fshirja')) return
     setDeleting(true)
     try {
       const res = await fetch(`/api/personal-use/${toDelete.id}`, { method: 'DELETE' })
@@ -446,7 +449,8 @@ export default function PerdorimVetjakPage() {
               </div>
               <button
                 onClick={save}
-                disabled={saving || lines.length === 0}
+                disabled={saving || offline || lines.length === 0}
+                title={offline ? 'Përdorimi vetjak kërkon internet' : undefined}
                 className="btn-primary flex items-center gap-2 whitespace-nowrap h-[42px]"
               >
                 {saving ? (
@@ -589,7 +593,7 @@ export default function PerdorimVetjakPage() {
                       <td className="table-td text-slate-400 text-sm">{e.shenime || '—'}</td>
                       <td className="table-td text-center">
                         <button
-                          onClick={() => setToDelete(e)}
+                          onClick={() => requireOnline('Fshirja') && setToDelete(e)}
                           title="Fshi dhe kthe stokun"
                           className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                         >

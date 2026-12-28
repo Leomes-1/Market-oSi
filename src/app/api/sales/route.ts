@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { headers } from 'next/headers'
 import { requireRole } from '@/lib/auth-helpers'
+import { USER_EMAIL_HEADER } from '@/lib/auth-header'
+import { claimUid, isUid, recordedSale } from '@/lib/sale-uid'
 import { ApiFailure, badRequest, handleApiError } from '@/lib/api'
 import { tracksStock, validateQuantity, weightForAmount } from '@/lib/validation'
 import { applyConsumptionLocked, priceConsumption, takeAndLock } from '@/lib/pricing'
@@ -92,12 +95,16 @@ function mergeLines(items: IncomingItem[]): IncomingItem[] {
 }
 
 export async function POST(req: NextRequest) {
-  const { role, error } = await requireRole(['admin', 'cashier'])
+  const { role, userId, error } = await requireRole(['admin', 'cashier'])
   if (error) return error
 
   try {
     const body = await req.json()
     const { items, shenime } = body
+    // The device's id for this sale; absent from pages loaded before it existed.
+    const uid = body.uid ?? null
+    if (uid !== null && !isUid(uid)) return badRequest('ID e shitjes e pavlefshme')
+    const userEmail = decodeURIComponent(headers().get(USER_EMAIL_HEADER) ?? '') || null
 
     if (!Array.isArray(items) || items.length === 0) {
       return badRequest('Nuk ka produkte në shitje')
@@ -128,6 +135,10 @@ export async function POST(req: NextRequest) {
     const lines = mergeLines(rawLines)
 
     const sale = await prisma.$transaction(async (tx) => {
+      // Already saved by an earlier attempt whose answer got lost: hand back
+      // that sale and touch nothing.
+      if (uid !== null && !(await claimUid(tx, uid))) return null
+
       const products = await tx.product.findMany({
         where: { id: { in: lines.map((l) => l.productId) } },
       })
@@ -237,8 +248,11 @@ export async function POST(req: NextRequest) {
           totali,
           fitimi,
           shenime: typeof shenime === 'string' && shenime.trim() ? shenime.trim() : null,
+          userId,
+          userEmail,
         },
       })
+      if (uid !== null) await tx.saleUid.update({ where: { uid }, data: { saleId: header.id } })
       const items = await tx.saleItem.createManyAndReturn({
         data: itemData.map((item) => ({ ...item, saleId: header.id })),
       })
@@ -253,6 +267,11 @@ export async function POST(req: NextRequest) {
         items: items.map((item) => ({ ...item, product: after.get(item.productId)! })),
       }
     })
+
+    if (!sale) {
+      const saved = await recordedSale(prisma, uid)
+      return NextResponse.json(saved ? stripProfitFromSale(saved, role) : { fshire: true })
+    }
 
     scheduleSnapshot()
     // Same rule as GET: a cashier gets no profit, no cost and no invoiced

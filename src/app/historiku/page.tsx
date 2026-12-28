@@ -12,6 +12,7 @@ import { formatCurrency, formatDateTime, formatPercent, marginPercent, toArray }
 import { rowDelayStyle } from '@/lib/animation'
 import { tracksStock } from '@/lib/validation'
 import { getCatalog, refreshCatalog, type CatalogProduct } from '@/lib/catalog'
+import { requireOnline, useOffline } from '@/lib/offline/connection'
 import TableSkeleton from '@/components/ui/TableSkeleton'
 import ErrorState from '@/components/ui/ErrorState'
 import {
@@ -45,6 +46,10 @@ interface Sale {
   fitimi: number
   shenime: string | null
   createdAt: string
+  /** Set when the sale was made offline and synced later. */
+  sinkronizuarMe: string | null
+  /** Who made it; sent to admins only. */
+  userEmail?: string | null
   items: SaleItem[]
 }
 
@@ -72,8 +77,20 @@ const PERIUDHAT = [
   { value: 'muaj', label: 'Ky Muaj' },
 ]
 
+function OfflineBadge({ at }: { at: string }) {
+  return (
+    <span
+      className="ml-2 font-sans text-[11px] font-semibold px-1.5 py-0.5 rounded bg-yellow-50 text-yellow-800 border border-yellow-300"
+      title={`Shitur pa internet, dërguar më ${formatDateTime(at)}`}
+    >
+      offline
+    </span>
+  )
+}
+
 export default function HistorikuPage() {
   const { role } = useRole()
+  const offline = useOffline()
   const [sales, setSales] = useState<Sale[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
@@ -112,7 +129,7 @@ export default function HistorikuPage() {
   }, [fetchSales])
 
   const handleDelete = async () => {
-    if (!saleToDelete) return
+    if (!saleToDelete || !requireOnline('Fshirja')) return
     setDeleting(true)
     try {
       const res = await fetch(`/api/sales/${saleToDelete.id}`, { method: 'DELETE' })
@@ -130,6 +147,7 @@ export default function HistorikuPage() {
   }
 
   const openEditModal = async (sale: Sale) => {
+    if (!requireOnline('Editimi')) return
     setSaleToEdit(sale)
     setEditItems(
       sale.items.map((item) => ({
@@ -201,7 +219,7 @@ export default function HistorikuPage() {
   }
 
   const handleEditSave = async () => {
-    if (!saleToEdit) return
+    if (!saleToEdit || !requireOnline('Editimi')) return
     if (editItems.length === 0) {
       toast.error('Nuk ka produkte në shitje')
       return
@@ -348,6 +366,7 @@ export default function HistorikuPage() {
                   >
                     <td className="table-td font-mono font-semibold text-blue-600">
                       #{sale.id}
+                      {sale.sinkronizuarMe && <OfflineBadge at={sale.sinkronizuarMe} />}
                     </td>
                     <td className="table-td text-slate-500">
                       {formatDateTime(sale.createdAt)}
@@ -383,7 +402,8 @@ export default function HistorikuPage() {
                     <td className="table-td text-center">
                       <button
                         onClick={() => openEditModal(sale)}
-                        className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
+                        aria-disabled={offline}
+                        className="aria-disabled:opacity-40 p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
                         title="Edito faturën"
                       >
                         <RiEditLine className="text-lg" />
@@ -392,8 +412,9 @@ export default function HistorikuPage() {
                     {isAdmin && (
                       <td className="table-td text-center">
                         <button
-                          onClick={() => setSaleToDelete(sale)}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                          onClick={() => requireOnline('Fshirja') && setSaleToDelete(sale)}
+                          aria-disabled={offline}
+                          className="aria-disabled:opacity-40 p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                           title="Fshi faturën"
                         >
                           <RiDeleteBin6Line className="text-lg" />
@@ -467,7 +488,11 @@ export default function HistorikuPage() {
       >
         {selectedSale && (
           <div>
-            <p className="text-xs text-slate-400 mb-4">{formatDateTime(selectedSale.createdAt)}</p>
+            <p className="text-xs text-slate-400 mb-4">
+              {formatDateTime(selectedSale.createdAt)}
+              {selectedSale.userEmail && <> &middot; {selectedSale.userEmail}</>}
+              {selectedSale.sinkronizuarMe && <OfflineBadge at={selectedSale.sinkronizuarMe} />}
+            </p>
 
             <div className="border border-slate-200 rounded-xl overflow-hidden mb-4">
               <table className="w-full">

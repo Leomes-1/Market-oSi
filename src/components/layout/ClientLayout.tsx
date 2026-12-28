@@ -4,7 +4,9 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { RiMenuLine, RiStore2Line } from 'react-icons/ri'
 import Sidebar from './Sidebar'
-import { RoleProvider } from '@/contexts/RoleContext'
+import OfflineBar from '@/components/offline/OfflineBar'
+import OfflineRuntime from '@/components/offline/OfflineRuntime'
+import { RoleProvider, type RoleUser } from '@/contexts/RoleContext'
 import { Role } from '@/lib/roles'
 
 const POS_SIDEBAR_KEY = 'pos.cashierSidebarOpen'
@@ -30,9 +32,11 @@ export function useDesktopSidebar() {
 export default function ClientLayout({
   children,
   role,
+  user,
 }: {
   children: React.ReactNode
   role: Role | null
+  user: RoleUser | null
 }) {
   const [open, setOpen] = useState(false)
   const pathname = usePathname()
@@ -66,11 +70,12 @@ export default function ClientLayout({
   const desktopHidden = collapsible && !posSidebarOpen
 
   if (pathname === '/login') {
-    return <RoleProvider role={role}>{children}</RoleProvider>
+    return <RoleProvider role={role} user={user}>{children}</RoleProvider>
   }
 
   return (
-    <RoleProvider role={role}>
+    <RoleProvider role={role} user={user}>
+      <OfflineRuntime />
       <DesktopSidebarContext.Provider
         value={{ collapsible, open: !desktopHidden, toggle: togglePosSidebar }}
       >
@@ -110,6 +115,8 @@ export default function ClientLayout({
                 <span className="font-bold text-slate-900">Market OS</span>
               </div>
             </header>
+
+            <OfflineBar />
 
             <main className="flex-1 overflow-y-auto min-h-0">
               {children}

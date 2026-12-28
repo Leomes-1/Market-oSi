@@ -39,7 +39,9 @@ export default function LoginPage() {
       return
     }
 
-    router.push('/')
+    // From the POS's "Hyr përsëri": straight back to the till.
+    const next = new URLSearchParams(window.location.search).get('next')
+    router.push(next === '/shitjet' ? next : '/')
     router.refresh()
   }
 

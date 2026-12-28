@@ -34,10 +34,23 @@ export async function middleware(request: NextRequest) {
   // asking Supabase again.
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser()
 
   const { pathname } = request.nextUrl
   const isApi = pathname.startsWith('/api/')
+
+  // Supabase couldn't be reached: that says nothing about the login. Answering
+  // 401 or redirecting would throw a signed-in till out to the login page, so
+  // say "try again" — the POS then falls back to its offline copy.
+  if (!user && authError?.name === 'AuthRetryableFetchError' && !PUBLIC_ROUTES.includes(pathname) && pathname !== '/api/backups/email') {
+    return isApi
+      ? NextResponse.json({ error: 'Shërbimi i hyrjes nuk përgjigjet', code: 'SERVER_ERROR' }, { status: 503 })
+      : new NextResponse('Shërbimi i hyrjes nuk përgjigjet. Provo përsëri pas pak.', {
+          status: 503,
+          headers: { 'content-type': 'text/plain; charset=utf-8' },
+        })
+  }
 
   // API routes are now covered too. They answer with JSON 401 rather than a
   // redirect, so fetch() callers get a status they can act on. Individual
@@ -94,5 +107,6 @@ export const config = {
   // authenticated. Only Next's own static assets bypass the middleware.
   // Every path that runs a route handler or server component MUST stay
   // matched: they trust the user headers this middleware sets (lib/auth-header).
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  // sw.js is a static file (public/) and has to load without a login too.
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|sw\\.js$).*)'],
 }

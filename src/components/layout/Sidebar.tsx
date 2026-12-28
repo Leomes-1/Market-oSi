@@ -1,10 +1,16 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
 import { useRole } from '@/contexts/RoleContext'
 import { Role, ROLE_LABELS } from '@/lib/roles'
+import Modal from '@/components/ui/Modal'
+import { forgetCopy } from '@/lib/catalog'
+import { requireOnline, useOffline } from '@/lib/offline/connection'
+import { countOnDevice, syncNow } from '@/lib/offline/queue'
+import { tellWorker } from '@/lib/offline/worker'
 import toast from 'react-hot-toast'
 import {
   RiDashboardLine,
@@ -47,10 +53,30 @@ export default function Sidebar({ onClose }: SidebarProps) {
   const pathname = usePathname()
   const router = useRouter()
   const { role } = useRole()
+  const offline = useOffline()
+  // Sales still on this device when "Dil" was pressed; null = not asking.
+  const [waitingAsk, setWaitingAsk] = useState<number | null>(null)
 
   if (pathname === '/login') return null
 
+  // Offline nobody can be signed out (or back in), so the till would only be
+  // lost. With sales waiting, warn: they stay here until somebody logs in.
+  const askLogout = async () => {
+    if (!requireOnline('Dalja')) return
+    let count = await countOnDevice()
+    if (count > 0) {
+      await syncNow({ manual: true })
+      count = await countOnDevice()
+    }
+    if (count > 0) setWaitingAsk(count)
+    else await handleLogout()
+  }
+
   const handleLogout = async () => {
+    setWaitingAsk(null)
+    // The next person on this device must not find this one's POS or list.
+    // Waiting sales are kept.
+    await Promise.all([forgetCopy(), tellWorker({ type: 'clear-pos' })])
     // Server-side sign-out (api/auth/logout): keeps the Supabase browser
     // library out of the layout every page loads. Like the browser call it
     // replaced, a failure still continues to the login page.
@@ -123,14 +149,31 @@ export default function Sidebar({ onClose }: SidebarProps) {
           </div>
         )}
         <button
-          onClick={handleLogout}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-red-50 hover:text-red-600 transition-all duration-150 group"
+          onClick={askLogout}
+          disabled={offline}
+          title={offline ? 'Dalja kërkon internet' : undefined}
+          className="disabled:opacity-50 disabled:cursor-not-allowed w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-red-50 hover:text-red-600 transition-all duration-150 group"
         >
           <RiLogoutBoxRLine className="text-lg flex-shrink-0 text-slate-400 group-hover:text-red-500" />
           Dil
         </button>
         <p className="text-xs text-slate-400 px-3">Market OS v1.0</p>
       </div>
+
+      <Modal isOpen={waitingAsk !== null} onClose={() => setWaitingAsk(null)} title="Ka shitje pa dërguar" size="sm">
+        <p className="text-sm text-slate-700 mb-5">
+          {waitingAsk} shitje janë vetëm në këtë pajisje. Nëse del, ato mbeten këtu dhe dërgohen kur dikush të hyjë
+          përsëri në këtë pajisje.
+        </p>
+        <div className="flex gap-3">
+          <button onClick={() => setWaitingAsk(null)} className="btn-primary flex-1">
+            Qëndro
+          </button>
+          <button onClick={handleLogout} className="btn-secondary flex-1">
+            Dil gjithsesi
+          </button>
+        </div>
+      </Modal>
     </aside>
   )
 }

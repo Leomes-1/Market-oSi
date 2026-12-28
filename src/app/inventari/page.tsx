@@ -9,6 +9,7 @@ import SearchInput from '@/components/ui/SearchInput'
 import TableSkeleton from '@/components/ui/TableSkeleton'
 import ErrorState from '@/components/ui/ErrorState'
 import NumerimiTab from '@/components/inventari/NumerimiTab'
+import PerKontrollTab from '@/components/inventari/PerKontrollTab'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { RiDownloadLine, RiArchiveLine } from 'react-icons/ri'
 
@@ -18,6 +19,7 @@ import { RiDownloadLine, RiArchiveLine } from 'react-icons/ri'
  *   Inventari i plotë  every product: stock, purchase value, sale value
  *   Me faturë          invoiced ("Me TVSH") stock, plus a month/year summary
  *   Fillo numërimin    inventory count against the app's stock (?tab=numerimi)
+ *   Për kontroll       offline sale lines with missing stock or another price
  *
  * No VAT rates or VAT amounts: prices are as entered from the invoices.
  */
@@ -76,13 +78,13 @@ interface Summary {
   produktet: SummaryRow[]
 }
 
-type Tab = 'plote' | 'fature' | 'numerimi'
+type Tab = 'plote' | 'fature' | 'numerimi' | 'kontroll'
 
 /** `?tab=numerimi` opens the count directly, e.g. on the phone. */
 function initialTab(): Tab {
   try {
     const t = new URLSearchParams(window.location.search).get('tab')
-    return t === 'numerimi' || t === 'fature' ? t : 'plote'
+    return t === 'numerimi' || t === 'fature' || t === 'kontroll' ? t : 'plote'
   } catch {
     return 'plote'
   }
@@ -357,7 +359,7 @@ export default function InventariPage() {
         title="Inventari"
         subtitle="Stoku dhe vlera e tij · pa llogaritje TVSH-je"
         action={
-          tab !== 'numerimi' && (
+          tab !== 'numerimi' && tab !== 'kontroll' && (
             <button
               onClick={tab === 'plote' ? exportPlote : exportFature}
               disabled={loading || error}
@@ -377,6 +379,7 @@ export default function InventariPage() {
             { key: 'plote', label: 'Inventari i plotë' },
             { key: 'fature', label: 'Me faturë' },
             { key: 'numerimi', label: 'Fillo numërimin' },
+            { key: 'kontroll', label: 'Për kontroll' },
           ] as const
         ).map((t) => (
           <button
@@ -396,6 +399,8 @@ export default function InventariPage() {
 
       {tab === 'numerimi' ? (
         <NumerimiTab />
+      ) : tab === 'kontroll' ? (
+        <PerKontrollTab />
       ) : (
       <>
       {/* Filters (shared by both tabs) */}

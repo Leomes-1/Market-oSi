@@ -8,6 +8,7 @@ import { Role } from './roles'
  * Fields removed for non-admins:
  *   Sale.fitimi, SaleItem.fitimi, SaleItem.cmimiBlerjes,
  *   SaleItem.sasiaFaturuar (invoiced split — Inventari is admin-only)
+ *   Sale.userId/userEmail and the "Për kontroll" fields of a line
  *
  * A product joined onto a line (`item.product`) is reduced to a whitelist —
  * the fields the POS and Historiku actually read — rather than stripped of a
@@ -60,7 +61,7 @@ export function stripProfitFromSale<T extends SaleLike>(
 ): Record<string, unknown> {
   if (canSeeProfit(role)) return sale
 
-  const { fitimi: _saleFitimi, items, ...rest } = sale
+  const { fitimi: _saleFitimi, userId: _userId, userEmail: _userEmail, items, ...rest } = sale
 
   return {
     ...rest,
@@ -71,6 +72,9 @@ export function stripProfitFromSale<T extends SaleLike>(
               fitimi: _itemFitimi,
               cmimiBlerjes: _cost,
               sasiaFaturuar: _invoiced,
+              sasiaMungon: _missing,
+              cmimiServer: _serverPrice,
+              kontrolluarMe: _checked,
               product,
               ...itemRest
             } = item

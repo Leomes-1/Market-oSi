@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 
 import { useEffect, useState, useCallback, useRef } from 'react'
+import { requireOnline } from '@/lib/offline/connection'
 import { useRole } from '@/contexts/RoleContext'
 import AccessDenied from '@/components/AccessDenied'
 import toast from 'react-hot-toast'
@@ -159,7 +160,7 @@ export default function FurnizimePage() {
     openedId === null ? undefined : selectedSupply?.items.find((i) => i.productId === searchedId)?.id
 
   const saveInvoice = async () => {
-    if (!selectedSupply) return
+    if (!selectedSupply || !requireOnline('Ruajtja')) return
     setSavingInvoice(true)
     try {
       const res = await fetch(`/api/supplies/${selectedSupply.id}`, {
@@ -228,7 +229,7 @@ export default function FurnizimePage() {
   }, [fetchSupplies, searchedId])
 
   const handleDelete = async () => {
-    if (!supplyToDelete) return
+    if (!supplyToDelete || !requireOnline('Fshirja')) return
     setDeleting(true)
     try {
       const res = await fetch(`/api/supplies/${supplyToDelete.id}`, { method: 'DELETE' })
